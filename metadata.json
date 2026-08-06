@@ -1,6 +1,6 @@
 {
-  "name": "Facebook Video Transcriber",
-  "description": "A full-stack application to transcribe public Facebook videos and reels using a high-precision AI speech recognition pipeline.",
+  "name": "Universal AI Media & Video Transcriber",
+  "description": "A full-stack application to transcribe public media links from YouTube, TikTok, Facebook, Instagram, Snapchat, Pinterest, X, or local files using a high-precision AI speech recognition pipeline.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

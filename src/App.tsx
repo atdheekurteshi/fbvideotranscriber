@@ -171,7 +171,7 @@ export default function App() {
   // Load history from localStorage on mount
   useEffect(() => {
     try {
-      const stored = localStorage.getItem("fb_transcription_history_v2");
+      const stored = localStorage.getItem("universal_transcription_history_v2") || localStorage.getItem("fb_transcription_history_v2");
       if (stored) {
         setHistory(JSON.parse(stored));
       }
@@ -184,7 +184,7 @@ export default function App() {
   const saveHistory = (updated: TranscriptionHistoryItem[]) => {
     setHistory(updated);
     try {
-      localStorage.setItem("fb_transcription_history_v2", JSON.stringify(updated));
+      localStorage.setItem("universal_transcription_history_v2", JSON.stringify(updated));
     } catch (e) {
       console.warn("Failed to cache history.", e);
     }
@@ -384,8 +384,8 @@ export default function App() {
       // Header Text
       doc.setTextColor(255, 255, 255);
       doc.setFont("Helvetica", "bold");
-      doc.setFontSize(20);
-      doc.text("FB Transcriber", 15, 18);
+      doc.setFontSize(16);
+      doc.text("Universal AI Transcriber", 15, 18);
       
       doc.setFont("Helvetica", "normal");
       doc.setFontSize(9);
@@ -513,12 +513,12 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-16 items-center">
             <div className="flex items-center space-x-3">
-              <a href="#workspace" onClick={(e) => { e.preventDefault(); setMobileActiveTab("workspace"); }} className="bg-slate-900 text-white p-2.5 rounded-xl shadow-inner flex items-center justify-center min-h-[48px] min-w-[48px] focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:outline-none" aria-label="FB Transcriber Home">
+              <a href="#workspace" onClick={(e) => { e.preventDefault(); setMobileActiveTab("workspace"); }} className="bg-slate-900 text-white p-2.5 rounded-xl shadow-inner flex items-center justify-center min-h-[48px] min-w-[48px] focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:outline-none" aria-label="Universal AI Transcriber Home">
                 <Video className="h-5 w-5" />
               </a>
               <div>
                 <a href="#workspace" onClick={(e) => { e.preventDefault(); setMobileActiveTab("workspace"); }} className="font-display font-extrabold text-base sm:text-lg tracking-tight text-slate-900 focus-visible:ring-2 focus-visible:ring-slate-900 rounded">
-                  FB Transcriber
+                  Universal AI Transcriber
                 </a>
                 <span className="hidden xs:inline-block ml-2 text-[8px] sm:text-[9px] uppercase tracking-widest font-mono bg-slate-100 px-2 py-0.5 rounded text-slate-500 font-bold border border-slate-200">
                   v2.0 Active

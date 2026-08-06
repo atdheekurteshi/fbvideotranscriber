@@ -251,10 +251,10 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
       </div>
 
       {/* Feature Navigation Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none">
+      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
         <button
           onClick={() => setActiveTab("social")}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
             activeTab === "social"
               ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
               : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
@@ -266,7 +266,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
 
         <button
           onClick={() => setActiveTab("translate")}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
             activeTab === "translate"
               ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
               : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
@@ -278,7 +278,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
 
         <button
           onClick={() => setActiveTab("chat")}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
             activeTab === "chat"
               ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
               : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
@@ -290,7 +290,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
 
         <button
           onClick={() => setActiveTab("insights")}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
             activeTab === "insights"
               ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
               : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
@@ -302,7 +302,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
 
         <button
           onClick={() => setActiveTab("chapters")}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
             activeTab === "chapters"
               ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
               : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
@@ -314,7 +314,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
 
         <button
           onClick={() => setActiveTab("voice")}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
             activeTab === "voice"
               ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
               : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"

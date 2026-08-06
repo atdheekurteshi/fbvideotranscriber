@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test';
 
 /**
- * FB Transcriber v2.0 - End-to-End Test Suite
+ * Universal AI Media & Video Transcriber - End-to-End Test Suite
  * Tests URL transcription input, file upload switching, error validation, and Stripe donation sandbox flow.
  */
 
-test.describe('FB Transcriber E2E Core Flow', () => {
+test.describe('Universal AI Media & Video Transcriber E2E Core Flow', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -13,10 +13,10 @@ test.describe('FB Transcriber E2E Core Flow', () => {
 
   test('Navbar & Workspace Tab Navigation', async ({ page }) => {
     // Verify Navbar Brand Title
-    await expect(page.locator('text=FB Transcriber').first()).toBeVisible();
+    await expect(page.locator('text=Universal AI Transcriber').first()).toBeVisible();
 
     // Verify workspace tab switching
-    const pasteUrlTab = page.locator('button:has-text("Paste URL Link")');
+    const pasteUrlTab = page.locator('button:has-text("Paste Video URL")');
     const directUploadTab = page.locator('button:has-text("Direct Upload File")');
     await expect(pasteUrlTab).toBeVisible();
     await expect(directUploadTab).toBeVisible();
@@ -27,17 +27,17 @@ test.describe('FB Transcriber E2E Core Flow', () => {
 
     // Switch back to URL tab
     await pasteUrlTab.click();
-    await expect(page.locator('text=Facebook Video or Reel Address')).toBeVisible();
+    await expect(page.locator('text=Media or Video Page Address')).toBeVisible();
   });
 
   test('URL Form Validation & Error Handling', async ({ page }) => {
     // Button is disabled when URL input is empty
-    const submitBtn = page.locator('button[type="submit"]:has-text("Transcribe Video")');
+    const submitBtn = page.locator('button[type="submit"]:has-text("Transcribe Stream")');
     await expect(submitBtn).toBeDisabled();
 
     // Fill URL and check submit button becomes enabled
-    const urlInput = page.locator('input[placeholder*="facebook.com"]');
-    await urlInput.fill('https://www.facebook.com/reel/1234567890');
+    const urlInput = page.locator('input[placeholder*="Paste link from"]');
+    await urlInput.fill('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
     await expect(submitBtn).toBeEnabled();
   });
 
