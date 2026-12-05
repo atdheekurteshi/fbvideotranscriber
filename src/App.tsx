@@ -41,10 +41,25 @@ import {
 import { TranscriptionHistoryItem } from "./types";
 import { jsPDF } from "jspdf";
 import AiStudioHub from "./components/AiStudioHub";
+import AdSlot from "./components/AdSlot";
 
 export default function App() {
   const [urlInput, setUrlInput] = useState("");
   const [activeTab, setActiveTab] = useState<"url" | "upload">("url");
+  const [urlImportEnabled, setUrlImportEnabled] = useState(true);
+
+  // Server can switch off link import (ENABLE_URL_IMPORT=false) for an upload-only launch.
+  useEffect(() => {
+    fetch("/api/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (cfg && cfg.urlImportEnabled === false) {
+          setUrlImportEnabled(false);
+          setActiveTab("upload");
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [mobileActiveTab, setMobileActiveTab] = useState<"workspace" | "history" | "donate">("workspace");
 
   // Donation state machines
@@ -69,7 +84,7 @@ export default function App() {
     const amountParam = params.get("amount");
     if (donationParam === "success") {
       setDonationStatus("success");
-      setDonationMessage(`Thank you immensely for your generous support of $${amountParam || '10'}! Your voluntary donation directly keeps this transcription platform 100% free and ad-free for users worldwide.`);
+      setDonationMessage(`Thank you immensely for your generous support of $${amountParam || '10'}! Your voluntary donation directly keeps this transcription platform free for users worldwide.`);
       // Smoothly purge URL parameters to maintain tidy navigation state
       window.history.replaceState({}, document.title, window.location.pathname);
     } else if (donationParam === "cancelled") {
@@ -618,6 +633,7 @@ export default function App() {
 
           {/* Toggle Tab Selection */}
           <div className="bg-slate-200/50 p-1 rounded-xl flex space-x-1 border border-slate-200/80 max-w-sm">
+            {urlImportEnabled && (
             <button
               onClick={() => { setActiveTab("url"); setErrorText(null); }}
               className={`flex-1 py-2 px-3 text-sm font-medium rounded-lg transition-all flex items-center justify-center gap-2 ${
@@ -629,6 +645,7 @@ export default function App() {
               <Link className="h-4 w-4" />
               Paste Video URL
             </button>
+            )}
             <button
               onClick={() => { setActiveTab("upload"); setErrorText(null); }}
               className={`flex-1 py-2 px-3 text-sm font-medium rounded-lg transition-all flex items-center justify-center gap-2 ${
@@ -1334,13 +1351,22 @@ export default function App() {
 
       </main>
 
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 w-full pb-8">
+        <AdSlot slot={import.meta.env.VITE_ADSENSE_SLOT} />
+      </div>
+
       {/* Structured Footer */}
       <footer id="fb-footer" className="bg-slate-900 text-slate-500 py-8 border-t border-slate-800 text-center text-xs pb-24 md:pb-8">
         <div className="max-w-7xl mx-auto px-4 space-y-2">
-          <p className="font-medium text-slate-400">&copy; 2026 FB Transcriber. Built using secure full-stack Cloud Native workspace.</p>
+          <p className="font-medium text-slate-400">&copy; 2026 Universal AI Transcriber</p>
           <p className="text-slate-600 text-[10px] leading-relaxed max-w-lg mx-auto">
-            Disclaimer: Public video content remains the copyright of its original owners. Always verify permission models when archiving or citing transcribed logs externally.
+            Only transcribe media you own or have permission to use. Video content remains the copyright of its original owners.
           </p>
+          <nav aria-label="Legal" className="flex justify-center gap-4 pt-2 text-slate-400">
+            <a href="/privacy.html" className="hover:text-white underline-offset-2 hover:underline">Privacy Policy</a>
+            <a href="/terms.html" className="hover:text-white underline-offset-2 hover:underline">Terms of Use</a>
+            <a href="/imprint.html" className="hover:text-white underline-offset-2 hover:underline">Imprint (Impressum)</a>
+          </nav>
         </div>
       </footer>
 

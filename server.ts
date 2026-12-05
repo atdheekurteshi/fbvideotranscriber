@@ -4,16 +4,168 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import Stripe from "stripe";
-
+import dns from "dns/promises";
+import net from "net";
 
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
-// Increase limits to allow uploading medium video/audio file payloads direct to server
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ limit: "50mb", extended: true }));
+// Model ids are configurable so a retired model never takes the site down.
+const TRANSCRIBE_MODEL = process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || "gemini-3.6-flash";
+const TEXT_MODEL = process.env.GEMINI_TEXT_MODEL?.trim() || "gemini-3.6-flash";
+const TTS_MODEL = process.env.GEMINI_TTS_MODEL?.trim() || "gemini-3.1-flash-tts-preview";
+// Fetching media from social platforms by URL is the riskiest feature (platform ToS,
+// AdSense "download streaming video" policy). Set ENABLE_URL_IMPORT=false to ship upload-only.
+const URL_IMPORT_ENABLED = process.env.ENABLE_URL_IMPORT !== "false";
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+const MAX_TEXT_CHARS = 100_000;
+
+// Behind Cloud Run / Render / Fly the client IP arrives in X-Forwarded-For.
+app.set("trust proxy", 1);
+
+// 25 MB file becomes ~34 MB as base64 inside JSON.
+app.use(express.json({ limit: "36mb" }));
+app.use(express.urlencoded({ limit: "1mb", extended: true }));
+
+/**
+ * Minimal in-memory rate limiter (per instance). Protects the Gemini bill from abuse.
+ * Limits are per IP per hour, plus a global daily cap on transcriptions.
+ */
+function rateLimit(name: string, perHour: number) {
+  const hits = new Map<string, { count: number; reset: number }>();
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const now = Date.now();
+    const key = req.ip || "unknown";
+    const entry = hits.get(key);
+    if (!entry || entry.reset < now) {
+      hits.set(key, { count: 1, reset: now + 60 * 60 * 1000 });
+      if (hits.size > 50_000) hits.clear();
+      return next();
+    }
+    if (entry.count >= perHour) {
+      return res.status(429).json({
+        success: false,
+        error: "You've reached the hourly limit for this free tool. Please try again a bit later."
+      });
+    }
+    entry.count++;
+    next();
+  };
+}
+
+const DAILY_TRANSCRIBE_CAP = Number(process.env.DAILY_TRANSCRIBE_CAP) || 500;
+let dailyCount = 0;
+let dailyReset = Date.now() + 24 * 60 * 60 * 1000;
+function dailyCap(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const now = Date.now();
+  if (now > dailyReset) {
+    dailyCount = 0;
+    dailyReset = now + 24 * 60 * 60 * 1000;
+  }
+  if (dailyCount >= DAILY_TRANSCRIBE_CAP) {
+    return res.status(503).json({
+      success: false,
+      error: "Today's free transcription capacity is used up. Please come back tomorrow."
+    });
+  }
+  dailyCount++;
+  next();
+}
+
+const transcribeLimiter = rateLimit("transcribe", Number(process.env.TRANSCRIBE_PER_HOUR) || 10);
+const aiLimiter = rateLimit("ai", Number(process.env.AI_CALLS_PER_HOUR) || 60);
+
+function tooLong(text: unknown): boolean {
+  return typeof text === "string" && text.length > MAX_TEXT_CHARS;
+}
+
+/** Rejects oversized text payloads before they reach Gemini. */
+function textGuard(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const b = req.body || {};
+  const history = Array.isArray(b.history) ? b.history.slice(-20) : [];
+  if (Array.isArray(b.history)) b.history = history;
+  const historyChars = history.reduce((n: number, h: any) => n + String(h?.content ?? "").length, 0);
+  if (tooLong(b.text) || tooLong(b.transcription) || tooLong(b.question) || historyChars > MAX_TEXT_CHARS) {
+    return res.status(413).json({ success: false, error: "This text is too long for the free tool. Please shorten it." });
+  }
+  next();
+}
+
+/**
+ * Blocks server-side requests to private, loopback, link-local and metadata addresses (SSRF).
+ */
+function isPrivateAddress(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split(".").map(Number);
+    return a === 10 || a === 127 || a === 0 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      a >= 224;
+  }
+  const lower = ip.toLowerCase();
+  if (lower.startsWith("::ffff:")) return isPrivateAddress(lower.slice(7));
+  return lower === "::1" || lower === "::" || lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe80");
+}
+
+async function assertPublicUrl(raw: string): Promise<URL> {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error("That doesn't look like a valid link.");
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") {
+    throw new Error("Only http(s) links are supported.");
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  const addrs = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true })).map(a => a.address);
+  if (addrs.length === 0 || addrs.some(isPrivateAddress)) {
+    throw new Error("That link points to an address this service can't reach.");
+  }
+  return u;
+}
+
+/** fetch() that re-checks every redirect hop against the SSRF guard. */
+async function safeFetch(url: string, init: RequestInit = {}, hops = 5): Promise<Response> {
+  let current = url;
+  for (let i = 0; i <= hops; i++) {
+    await assertPublicUrl(current);
+    const res = await fetch(current, { ...init, redirect: "manual", signal: AbortSignal.timeout(20_000) });
+    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
+      current = new URL(res.headers.get("location")!, current).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error("Too many redirects.");
+}
+
+/** Reads a response body but aborts as soon as it passes maxBytes. */
+async function readCapped(res: Response, maxBytes: number): Promise<Buffer> {
+  const declared = Number(res.headers.get("content-length") || 0);
+  if (declared > maxBytes) {
+    throw new Error(`This media file is larger than the ${Math.round(maxBytes / 1048576)}MB limit. Please download, trim it and use the 'Direct Upload File' tab.`);
+  }
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new Error(`This media file is larger than the ${Math.round(maxBytes / 1048576)}MB limit. Please download, trim it and use the 'Direct Upload File' tab.`);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
 
 // Function to get Gemini AI client lazily with up-to-date server-side key
 function getAIClient(): GoogleGenAI {
@@ -36,8 +188,8 @@ function getAIClient(): GoogleGenAI {
  * on transient errors like 503 (unavailable/high demand).
  */
 async function generateContentWithRetryAndFallback(params: any, maxRetries = 3) {
-  const primaryModel = params.model || "gemini-3.5-flash";
-  const fallbackModel = primaryModel === "gemini-3.5-flash" ? "gemini-flash-latest" : "gemini-3.5-flash";
+  const primaryModel = params.model || TEXT_MODEL;
+  const fallbackModel = "gemini-flash-latest";
 
   let currentModel = primaryModel;
   let attempts = 0;
@@ -285,8 +437,16 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", message: "Server is online and healthy" });
 });
 
-app.post("/api/transcribe", async (req, res) => {
+app.get("/api/config", (req, res) => {
+  res.json({ urlImportEnabled: URL_IMPORT_ENABLED });
+});
+
+app.post("/api/transcribe", transcribeLimiter, dailyCap, async (req, res) => {
   const { url, language = "auto", includeTimestamps = false } = req.body;
+
+  if (!URL_IMPORT_ENABLED) {
+    return res.status(404).json({ success: false, error: "Link import is turned off. Please upload the file instead." });
+  }
   
   if (!url || typeof url !== "string" || !url.startsWith("http")) {
     return res.status(400).json({ 
@@ -351,28 +511,25 @@ app.post("/api/transcribe", async (req, res) => {
 
       const userAgents = [
         "Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
-        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
       ];
 
       outerLoop:
       for (const candidate of candidates) {
         for (const ua of userAgents) {
           try {
-            const response = await fetch(candidate, {
+            const response = await safeFetch(candidate, {
               method: "GET",
               headers: {
                 "User-Agent": ua,
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.5",
-              },
-              redirect: "follow"
+              }
             });
 
             lastStatus = response.status;
             if (response.ok) {
-              const pageText = await response.text();
+              const pageText = (await readCapped(response, 5 * 1024 * 1024)).toString("utf8");
               const gate = detectPlatformGate(pageText, platform.key);
               if (gate) {
                 detectedBarrier = gate;
@@ -402,7 +559,7 @@ app.post("/api/transcribe", async (req, res) => {
         try {
           const htmlToAnalyze = html.substring(0, 450000);
           const parserResponse = await generateContentWithRetryAndFallback({
-            model: "gemini-3.5-flash",
+            model: TRANSCRIBE_MODEL,
             contents: [
               {
                 text: `You are an expert web scraper. Analyze this ${platform.name} page HTML source code and find any direct playable video/audio stream or MP4/M4A URL (e.g. CDN video link, og:video, googlevideo.com, tiktokcdn, fbcdn, pinimg, etc.).
@@ -436,18 +593,12 @@ ${htmlToAnalyze}`
     }
 
     console.log(`[Transcriber] Streaming media from: ${videoUrl.substring(0, 80)}...`);
-    const videoStreamResponse = await fetch(videoUrl);
+    const videoStreamResponse = await safeFetch(videoUrl);
     if (!videoStreamResponse.ok) {
       throw new Error(`Failed to stream media from ${platform.name}. Server returned HTTP status ${videoStreamResponse.status}`);
     }
 
-    const arrayBuffer = await videoStreamResponse.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    
-    const limitBytes = 30 * 1024 * 1024; // 30 MB max size
-    if (buffer.length > limitBytes) {
-      throw new Error(`Extracted media file size (${(buffer.length / (1024 * 1024)).toFixed(1)}MB) exceeds the 30MB processing limit. Please download and trim the file or use the 'Direct Upload File' tab!`);
-    }
+    const buffer = await readCapped(videoStreamResponse, MAX_MEDIA_BYTES);
 
     const base64Data = buffer.toString("base64");
     let mimeType = "video/mp4";
@@ -481,7 +632,7 @@ ${htmlToAnalyze}`
     promptInstruction += "If no human speech is present in the recording, output 'LANGUAGE: None' then 'No voice activity detected in this recording.'";
 
     const geminiResponse = await generateContentWithRetryAndFallback({
-      model: "gemini-3.5-flash",
+      model: TRANSCRIBE_MODEL,
       contents: [
         {
           inlineData: {
@@ -525,14 +676,22 @@ ${htmlToAnalyze}`
   }
 });
 
-app.post("/api/transcribe-file", async (req, res) => {
+app.post("/api/transcribe-file", transcribeLimiter, dailyCap, async (req, res) => {
   const { fileBytes, mimeType, filename, language = "auto", includeTimestamps = false } = req.body;
 
-  if (!fileBytes || !mimeType) {
+  if (!fileBytes || !mimeType || typeof fileBytes !== "string" || typeof mimeType !== "string") {
     return res.status(400).json({ 
       success: false, 
       error: "Malformed request. Missing fileBytes or mimeType specifications." 
     });
+  }
+
+  if (!/^(audio|video)\//.test(mimeType)) {
+    return res.status(400).json({ success: false, error: "Please upload an audio or video file." });
+  }
+
+  if (fileBytes.length * 0.75 > MAX_MEDIA_BYTES) {
+    return res.status(413).json({ success: false, error: "The file exceeds the 25MB limit. Please trim or compress it." });
   }
 
   try {
@@ -559,7 +718,7 @@ app.post("/api/transcribe-file", async (req, res) => {
     promptInstruction += "If there are no spoken voices or human speech in the file, still output the 'LANGUAGE: None' line, then followed by exactly: 'No voice activity detected in this recording.'";
 
     const geminiResponse = await generateContentWithRetryAndFallback({
-      model: "gemini-3.5-flash",
+      model: TRANSCRIBE_MODEL,
       contents: [
         {
           inlineData: {
@@ -602,7 +761,7 @@ app.post("/api/transcribe-file", async (req, res) => {
   }
 });
 
-app.post("/api/summarize", async (req, res) => {
+app.post("/api/summarize", aiLimiter, textGuard, async (req, res) => {
   const { text } = req.body;
 
   if (!text || typeof text !== "string") {
@@ -616,7 +775,7 @@ app.post("/api/summarize", async (req, res) => {
     console.log(`[FB-Transcribe] Summarizing block size: ${text.length} characters`);
 
     const geminiResponse = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
+      model: TEXT_MODEL,
       contents: [
         {
           text: `Provide a concise, highly polished bulleted summary of the following transcribed content. Use clear bullet points (-) and bold key concepts where appropriate, focusing purely on the core message, key takeaways, and relevant context.
@@ -645,7 +804,7 @@ ${text}`
 /**
  * AI Feature 1: Social Media Content Generator
  */
-app.post("/api/ai/social-content", async (req, res) => {
+app.post("/api/ai/social-content", aiLimiter, textGuard, async (req, res) => {
   const { text, title } = req.body;
   if (!text || typeof text !== "string") {
     return res.status(400).json({ success: false, error: "Transcription text is required." });
@@ -665,7 +824,7 @@ Transcript:
 ${text}`;
 
     const response = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
+      model: TEXT_MODEL,
       contents: [{ text: prompt }]
     });
 
@@ -679,7 +838,7 @@ ${text}`;
 /**
  * AI Feature 2: Multilingual Translation
  */
-app.post("/api/ai/translate", async (req, res) => {
+app.post("/api/ai/translate", aiLimiter, textGuard, async (req, res) => {
   const { text, targetLanguage } = req.body;
   if (!text || !targetLanguage) {
     return res.status(400).json({ success: false, error: "Text and targetLanguage are required." });
@@ -692,7 +851,7 @@ Text:
 ${text}`;
 
     const response = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
+      model: TEXT_MODEL,
       contents: [{ text: prompt }]
     });
 
@@ -706,7 +865,7 @@ ${text}`;
 /**
  * AI Feature 3: Interactive Q&A Chatbot ("Chat with Transcript")
  */
-app.post("/api/ai/chat", async (req, res) => {
+app.post("/api/ai/chat", aiLimiter, textGuard, async (req, res) => {
   const { transcription, question, history = [] } = req.body;
   if (!transcription || !question) {
     return res.status(400).json({ success: false, error: "Transcription and question are required." });
@@ -730,7 +889,7 @@ ${transcription}`;
 
     const client = getAIClient();
     const response = await client.models.generateContent({
-      model: "gemini-3.6-flash",
+      model: TEXT_MODEL,
       contents,
       config: {
         systemInstruction
@@ -747,7 +906,7 @@ ${transcription}`;
 /**
  * AI Feature 4: Deep Insights & Sentiment Analytics
  */
-app.post("/api/ai/insights", async (req, res) => {
+app.post("/api/ai/insights", aiLimiter, textGuard, async (req, res) => {
   const { text } = req.body;
   if (!text) {
     return res.status(400).json({ success: false, error: "Transcript text is required." });
@@ -769,7 +928,7 @@ Transcript:
 ${text}`;
 
     const response = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
+      model: TEXT_MODEL,
       contents: [{ text: prompt }],
       config: {
         responseMimeType: "application/json"
@@ -789,7 +948,7 @@ ${text}`;
 /**
  * AI Feature 5: Smart Chapters Breakdown
  */
-app.post("/api/ai/chapters", async (req, res) => {
+app.post("/api/ai/chapters", aiLimiter, textGuard, async (req, res) => {
   const { text } = req.body;
   if (!text) {
     return res.status(400).json({ success: false, error: "Transcript text is required." });
@@ -805,7 +964,7 @@ Transcript:
 ${text}`;
 
     const response = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
+      model: TEXT_MODEL,
       contents: [{ text: prompt }]
     });
 
@@ -819,7 +978,7 @@ ${text}`;
 /**
  * AI Feature 6: Gemini Text-to-Speech Voice Studio
  */
-app.post("/api/ai/tts", async (req, res) => {
+app.post("/api/ai/tts", aiLimiter, textGuard, async (req, res) => {
   const { text, voice = "Kore" } = req.body;
   if (!text) {
     return res.status(400).json({ success: false, error: "Text is required for TTS." });
@@ -831,7 +990,7 @@ app.post("/api/ai/tts", async (req, res) => {
     const cleanText = text.substring(0, 1500).replace(/\[\d{2}:\d{2}\]/g, "").trim();
 
     const response = await client.models.generateContent({
-      model: "gemini-3.1-flash-tts-preview",
+      model: TTS_MODEL,
       contents: [{ parts: [{ text: cleanText }] }],
       config: {
         responseModalities: ["AUDIO"],
@@ -870,9 +1029,12 @@ function getStripe(): Stripe | null {
   return stripeClient;
 }
 
-app.post("/api/donate/checkout", async (req, res) => {
+app.post("/api/donate/checkout", aiLimiter, async (req, res) => {
   const { amount } = req.body;
   const usdAmount = parseFloat(amount) || 10;
+  if (!Number.isFinite(usdAmount) || usdAmount < 1 || usdAmount > 1000) {
+    return res.status(400).json({ success: false, error: "Please choose an amount between $1 and $1000." });
+  }
 
   const stripe = getStripe();
   if (!stripe) {
