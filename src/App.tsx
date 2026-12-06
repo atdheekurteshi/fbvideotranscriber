@@ -1142,7 +1142,7 @@ export default function App() {
                   Support Free Transcribing
                 </h3>
                 <p className="text-[10px] font-bold text-rose-600 uppercase tracking-wider text-left">
-                  100% Free & Ad-Free Forever
+                  Free for everyone
                 </p>
               </div>
             </div>
@@ -1334,14 +1334,14 @@ export default function App() {
                 <span className="h-5 w-5 rounded-full bg-slate-800 text-slate-100 flex items-center justify-center font-mono font-bold shrink-0">1</span>
                 <div className="text-left">
                   <h5 className="font-bold text-slate-200">Submit Content</h5>
-                  <p>Input a public Facebook Video/Reel connection link, or browse a direct file on your storage disk.</p>
+                  <p>Choose an audio or video file from your device (up to 25MB).</p>
                 </div>
               </li>
               <li className="flex items-start gap-2">
                 <span className="h-5 w-5 rounded-full bg-slate-800 text-slate-100 flex items-center justify-center font-mono font-bold shrink-0">2</span>
                 <div className="text-left">
-                  <h5 className="font-bold text-slate-200">Stream Downloaded Track</h5>
-                  <p>In-app decoders extract the underlying video packets and encode them cleanly on our server.</p>
+                  <h5 className="font-bold text-slate-200">Secure Processing</h5>
+                  <p>Your file is sent securely to the AI engine and is not stored on our servers.</p>
                 </div>
               </li>
               <li className="flex items-start gap-2">
