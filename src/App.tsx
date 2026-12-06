@@ -45,17 +45,17 @@ import AdSlot from "./components/AdSlot";
 
 export default function App() {
   const [urlInput, setUrlInput] = useState("");
-  const [activeTab, setActiveTab] = useState<"url" | "upload">("url");
-  const [urlImportEnabled, setUrlImportEnabled] = useState(true);
+  const [activeTab, setActiveTab] = useState<"url" | "upload">("upload");
+  const [urlImportEnabled, setUrlImportEnabled] = useState(false);
 
   // Server can switch off link import (ENABLE_URL_IMPORT=false) for an upload-only launch.
   useEffect(() => {
     fetch("/api/config")
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
-        if (cfg && cfg.urlImportEnabled === false) {
-          setUrlImportEnabled(false);
-          setActiveTab("upload");
+        if (cfg && cfg.urlImportEnabled === true) {
+          setUrlImportEnabled(true);
+          setActiveTab("url");
         }
       })
       .catch(() => {});
@@ -600,6 +600,7 @@ export default function App() {
           </AnimatePresence>
 
           <div>
+            {urlImportEnabled && (
             <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
               <span className="inline-flex items-center gap-1 text-[10px] uppercase font-mono font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
                 <Youtube className="h-3 w-3" /> YouTube
@@ -623,11 +624,16 @@ export default function App() {
                 <Twitter className="h-3 w-3" /> X / Twitter
               </span>
             </div>
+            )}
             <h1 className="text-2xl sm:text-3xl md:text-4xl font-display font-extrabold text-slate-900 tracking-tight sm:leading-none">
               Universal AI Media & Video Transcriber
             </h1>
             <p className="mt-2 text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
-              Transcribe public videos, reels, shorts, and audio links from <strong>YouTube, TikTok, Snapchat, Pinterest, Instagram, Facebook, X</strong> or your local files with Gemini AI speech recognition.
+              {urlImportEnabled ? (
+                <>Transcribe public videos, reels, shorts, and audio links from <strong>YouTube, TikTok, Snapchat, Pinterest, Instagram, Facebook, X</strong> or your local files with Gemini AI speech recognition.</>
+              ) : (
+                <>Upload your own audio or video file (MP3, MP4, M4A, WAV, WebM up to 25MB) and get an accurate AI transcript, summary, translation and more in seconds.</>
+              )}
             </p>
           </div>
 

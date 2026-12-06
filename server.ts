@@ -17,8 +17,8 @@ const TRANSCRIBE_MODEL = process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || "gemini-
 const TEXT_MODEL = process.env.GEMINI_TEXT_MODEL?.trim() || "gemini-3.6-flash";
 const TTS_MODEL = process.env.GEMINI_TTS_MODEL?.trim() || "gemini-3.1-flash-tts-preview";
 // Fetching media from social platforms by URL is the riskiest feature (platform ToS,
-// AdSense "download streaming video" policy). Set ENABLE_URL_IMPORT=false to ship upload-only.
-const URL_IMPORT_ENABLED = process.env.ENABLE_URL_IMPORT !== "false";
+// AdSense "download streaming video" policy). Off by default; set ENABLE_URL_IMPORT=true to turn it on.
+const URL_IMPORT_ENABLED = process.env.ENABLE_URL_IMPORT === "true";
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 const MAX_TEXT_CHARS = 100_000;
 

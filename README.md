@@ -15,7 +15,7 @@ npm run dev            # http://localhost:3000
 ```bash
 gcloud run deploy transcriber --source . --region europe-west1 \
   --allow-unauthenticated --memory 1Gi --max-instances 2 \
-  --set-env-vars GEMINI_API_KEY=...,ENABLE_URL_IMPORT=false
+  --set-env-vars GEMINI_API_KEY=...
 ```
 
 `--max-instances` keeps the per-instance rate limits meaningful and caps costs.
