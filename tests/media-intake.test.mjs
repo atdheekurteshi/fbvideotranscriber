@@ -35,5 +35,5 @@ test('actual upload middleware blocks malformed payloads before downstream work;
 });
 test('production server validates upload before global parser/provider; UI shares validation and safe recovery',()=>{
  const server=readFileSync(new URL('../server.ts',import.meta.url),'utf8');assert.ok(server.indexOf('app.use(AI_PATHS')<server.indexOf('...mediaUploadMiddleware()'));assert.ok(server.indexOf('...mediaUploadMiddleware()')<server.indexOf('app.use(express.json'));
- const app=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');assert.match(app,/prepareMediaFile\(inputFile\)/);assert.match(app,/mediaMetadata\(file.name,file.type,file.size\)/);assert.match(app,/catch\(error\)\{setErrorText\(mediaIntakeError\(error\)\)/);assert.doesNotMatch(app,/mimeType: uploadedFile.type \|\|/);
+ const app=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');assert.match(app,/prepareMediaFile\(inputFile\)/);assert.match(app,/mediaMetadata\(file.name,file.type,file.size\)/);assert.match(app,/catch\(error\)\{[\s\S]{0,200}?setErrorText\(mediaIntakeError\(error\)/);assert.doesNotMatch(app,/mimeType: uploadedFile.type \|\|/);
 });
