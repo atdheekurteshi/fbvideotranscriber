@@ -1,0 +1,2 @@
+// Local test-only SDK stand-in. No network/provider SDK import.
+export class GoogleGenAI{constructor(_options:unknown){}models={generateContent:async(_params:any)=>{const state=globalThis as any;state.__transcriberProviderCalls=(state.__transcriberProviderCalls||0)+1;if(state.__transcriberProviderFail)throw Error('private-provider-fixture');return{text:'Fixture result',candidates:[{finishReason:'STOP'}]};}};}

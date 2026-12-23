@@ -1,15 +1,28 @@
+import {usageLimits} from './server/providerUsage';
+import type {ProviderAccessDependencies} from './server/providerAccess';
+import {registerTts} from './server/tts';
+import {registerTextTools} from './server/textTools';
+import {mediaUploadMiddleware} from './server/mediaUpload';
+import {AI_PATHS,providerEnabled,requireProviderAccess,callProviderOnce,parsedTranscript} from './server/providerAccess';
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
-import Stripe from "stripe";
+import { fetchPublicUrl, validatePublicUrl } from "./server/fetchPublicUrl";
+import { readBoundedResponse } from "./server/readBoundedResponse";
 
 
 dotenv.config();
 
-const app = express();
 const PORT = 3000;
+export function createApp(options:ProviderAccessDependencies={}){
+const app = express();
+app.use(AI_PATHS,requireProviderAccess(()=>providerEnabled(process.env),{...options,limits:options.limits||(()=>usageLimits(process.env))}));
+app.use("/api/transcribe-file",...mediaUploadMiddleware());
+
+registerTextTools(app,generateContentOnce);
+registerTts(app,generateContentOnce);
 
 // Increase limits to allow uploading medium video/audio file payloads direct to server
 app.use(express.json({ limit: "50mb" }));
@@ -17,6 +30,7 @@ app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
 // Function to get Gemini AI client lazily with up-to-date server-side key
 function getAIClient(): GoogleGenAI {
+  if(!providerEnabled(process.env))throw Error("AI access is not enabled.");
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY environment variable is missing or empty. Please ensure GEMINI_API_KEY is configured.");
@@ -24,6 +38,7 @@ function getAIClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      retryOptions:{attempts:1},
       headers: {
         'User-Agent': 'aistudio-build',
       }
@@ -31,58 +46,9 @@ function getAIClient(): GoogleGenAI {
   });
 }
 
-/**
- * Helper to call Gemini models with automatic retries and fallback to alternative models
- * on transient errors like 503 (unavailable/high demand).
- */
-async function generateContentWithRetryAndFallback(params: any, maxRetries = 3) {
-  const primaryModel = params.model || "gemini-3.5-flash";
-  const fallbackModel = primaryModel === "gemini-3.5-flash" ? "gemini-flash-latest" : "gemini-3.5-flash";
-
-  let currentModel = primaryModel;
-  let attempts = 0;
-
-  while (true) {
-    try {
-      console.log(`[FB-Transcribe] Calling Gemini with model: ${currentModel} (Attempt ${attempts + 1}/${maxRetries * 2})`);
-      const apiParams = { ...params, model: currentModel };
-      const client = getAIClient();
-      return await client.models.generateContent(apiParams);
-    } catch (err: any) {
-      attempts++;
-      const errMsg = err.message || String(err);
-
-      // Check for API Key errors - fail immediately rather than retrying in vain
-      if (errMsg.includes("API key not valid") || errMsg.includes("API_KEY_INVALID") || errMsg.includes("INVALID_ARGUMENT")) {
-        console.error("[FB-Transcribe] Invalid or missing Gemini API key:", errMsg);
-        throw new Error("Invalid or missing Gemini API key. Please verify your GEMINI_API_KEY configuration in platform settings.");
-      }
-
-      const isTransient = 
-        errMsg.includes("503") || 
-        errMsg.includes("UNAVAILABLE") || 
-        errMsg.includes("high demand") || 
-        errMsg.includes("ResourceExhausted") ||
-        errMsg.includes("rate-limit") ||
-        errMsg.includes("429");
-
-      console.warn(`[FB-Transcribe] Gemini call failed with model ${currentModel} on attempt ${attempts}:`, errMsg);
-
-      if (isTransient && attempts < maxRetries * 2) {
-        // Switch to fallback model if we are halfway through the retries and still encountering issues
-        if (attempts >= maxRetries && currentModel === primaryModel) {
-          console.log(`[FB-Transcribe] Switching to fallback model due to persistent failures: ${fallbackModel}`);
-          currentModel = fallbackModel;
-        }
-        // Exponential backoff delay
-        const delay = Math.pow(2, attempts) * 1000 + Math.random() * 500;
-        console.log(`[FB-Transcribe] Retrying in ${(delay / 1000).toFixed(1)} seconds...`);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      } else {
-        throw err;
-      }
-    }
-  }
+/** No automatic retry or model fallback. Retry is an explicit user action. */
+async function generateContentOnce(params:any) {
+  return callProviderOnce(p=>getAIClient().models.generateContent(p),params);
 }
 
 /**
@@ -304,6 +270,11 @@ app.post("/api/transcribe", async (req, res) => {
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'");
 
+    try {
+      targetUrl = validatePublicUrl(targetUrl).href;
+    } catch {
+      return res.status(400).json({ success: false, error: "Please use a public HTTPS video or audio URL." });
+    }
     const platform = detectPlatform(targetUrl);
     console.log(`[Transcriber] Processing media link for platform: ${platform.name} (${platform.key}) - URL: ${targetUrl}`);
 
@@ -360,19 +331,18 @@ app.post("/api/transcribe", async (req, res) => {
       for (const candidate of candidates) {
         for (const ua of userAgents) {
           try {
-            const response = await fetch(candidate, {
-              method: "GET",
+            const response = await fetchPublicUrl(candidate, {
               headers: {
                 "User-Agent": ua,
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.5",
               },
-              redirect: "follow"
+              signal: AbortSignal.timeout(15000)
             });
 
             lastStatus = response.status;
             if (response.ok) {
-              const pageText = await response.text();
+              const pageText = (await readBoundedResponse(response, 2 * 1024 * 1024)).toString('utf8');
               const gate = detectPlatformGate(pageText, platform.key);
               if (gate) {
                 detectedBarrier = gate;
@@ -381,6 +351,7 @@ app.post("/api/transcribe", async (req, res) => {
               html = pageText;
               break outerLoop;
             }
+            await response.body?.cancel();
           } catch (fetchErr: any) {
             console.error(`[Transcriber] Error fetching candidate ${candidate}:`, fetchErr.message);
           }
@@ -401,7 +372,7 @@ app.post("/api/transcribe", async (req, res) => {
       if (!videoUrl && html) {
         try {
           const htmlToAnalyze = html.substring(0, 450000);
-          const parserResponse = await generateContentWithRetryAndFallback({
+          const parserResponse = await generateContentOnce({
             model: "gemini-3.5-flash",
             contents: [
               {
@@ -430,24 +401,20 @@ ${htmlToAnalyze}`
         if (detectedBarrier) {
           errMsg = `${platform.name} requires user login or bot protection verification.`;
         }
-        errMsg += `\n\n💡 Quick Solution: Simply download or export the clip/audio file to your device, then drop it into the "Direct Upload File" tab above for 100% instant AI transcription!`;
+        errMsg += `\n\n💡 Quick Solution: Simply download or export the clip/audio file to your device, then drop it into the "Direct Upload File" tab above to try transcription when the service is available.`;
         throw new Error(errMsg);
       }
     }
 
     console.log(`[Transcriber] Streaming media from: ${videoUrl.substring(0, 80)}...`);
-    const videoStreamResponse = await fetch(videoUrl);
+    const videoStreamResponse = await fetchPublicUrl(videoUrl, { signal: AbortSignal.timeout(30000) });
     if (!videoStreamResponse.ok) {
+      await videoStreamResponse.body?.cancel();
       throw new Error(`Failed to stream media from ${platform.name}. Server returned HTTP status ${videoStreamResponse.status}`);
     }
 
-    const arrayBuffer = await videoStreamResponse.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    
     const limitBytes = 30 * 1024 * 1024; // 30 MB max size
-    if (buffer.length > limitBytes) {
-      throw new Error(`Extracted media file size (${(buffer.length / (1024 * 1024)).toFixed(1)}MB) exceeds the 30MB processing limit. Please download and trim the file or use the 'Direct Upload File' tab!`);
-    }
+    const buffer = await readBoundedResponse(videoStreamResponse, limitBytes);
 
     const base64Data = buffer.toString("base64");
     let mimeType = "video/mp4";
@@ -480,7 +447,7 @@ ${htmlToAnalyze}`
 
     promptInstruction += "If no human speech is present in the recording, output 'LANGUAGE: None' then 'No voice activity detected in this recording.'";
 
-    const geminiResponse = await generateContentWithRetryAndFallback({
+    const geminiResponse = await generateContentOnce({
       model: "gemini-3.5-flash",
       contents: [
         {
@@ -495,24 +462,13 @@ ${htmlToAnalyze}`
       ]
     });
 
-    const transcription = geminiResponse.text || "";
-    let detectedLanguage = "Unknown";
-    let finalTranscription = transcription.trim();
-
-    if (finalTranscription.startsWith("LANGUAGE: ")) {
-      const firstLineEnd = finalTranscription.indexOf("\n");
-      if (firstLineEnd !== -1) {
-        const langLine = finalTranscription.substring(0, firstLineEnd);
-        detectedLanguage = langLine.replace("LANGUAGE: ", "").trim();
-        finalTranscription = finalTranscription.substring(firstLineEnd).trim();
-      }
-    }
+    const {transcription:finalTranscription,detectedLanguage}=parsedTranscript(geminiResponse.text,geminiResponse.candidates?.[0]?.finishReason);
 
     res.json({
       success: true,
       title: videoTitle,
       platform: platform.name,
-      transcription: finalTranscription || "Empty or non-audible speech.",
+      transcription: finalTranscription,
       detectedLanguage
     });
 
@@ -558,7 +514,7 @@ app.post("/api/transcribe-file", async (req, res) => {
 
     promptInstruction += "If there are no spoken voices or human speech in the file, still output the 'LANGUAGE: None' line, then followed by exactly: 'No voice activity detected in this recording.'";
 
-    const geminiResponse = await generateContentWithRetryAndFallback({
+    const geminiResponse = await generateContentOnce({
       model: "gemini-3.5-flash",
       contents: [
         {
@@ -573,23 +529,12 @@ app.post("/api/transcribe-file", async (req, res) => {
       ]
     });
 
-    const transcription = geminiResponse.text || "";
-    let detectedLanguage = "Unknown";
-    let finalTranscription = transcription.trim();
-
-    if (finalTranscription.startsWith("LANGUAGE: ")) {
-      const firstLineEnd = finalTranscription.indexOf("\n");
-      if (firstLineEnd !== -1) {
-        const langLine = finalTranscription.substring(0, firstLineEnd);
-        detectedLanguage = langLine.replace("LANGUAGE: ", "").trim();
-        finalTranscription = finalTranscription.substring(firstLineEnd).trim();
-      }
-    }
+    const {transcription:finalTranscription,detectedLanguage}=parsedTranscript(geminiResponse.text,geminiResponse.candidates?.[0]?.finishReason);
 
     res.json({
       success: true,
       title: filename || "Manual Upload Attachment",
-      transcription: finalTranscription || "Empty or invalid vocal tracks.",
+      transcription: finalTranscription,
       detectedLanguage
     });
 
@@ -602,325 +547,15 @@ app.post("/api/transcribe-file", async (req, res) => {
   }
 });
 
-app.post("/api/summarize", async (req, res) => {
-  const { text } = req.body;
-
-  if (!text || typeof text !== "string") {
-    return res.status(400).json({ 
-      success: false, 
-      error: "Text content is required for summarization." 
-    });
-  }
-
-  try {
-    console.log(`[FB-Transcribe] Summarizing block size: ${text.length} characters`);
-
-    const geminiResponse = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
-      contents: [
-        {
-          text: `Provide a concise, highly polished bulleted summary of the following transcribed content. Use clear bullet points (-) and bold key concepts where appropriate, focusing purely on the core message, key takeaways, and relevant context.
-
-Transcript to summarize:
-${text}`
-        }
-      ]
-    });
-
-    const summary = geminiResponse.text;
-    res.json({
-      success: true,
-      summary: summary ? summary.trim() : "Could not generate summary."
-    });
-
-  } catch (error: any) {
-    console.error("[FB-Transcribe] Error summarizing content:", error);
-    res.status(500).json({
-      success: false,
-      error: error.message || "Failed to generate AI summary."
-    });
-  }
-});
-
-/**
- * AI Feature 1: Social Media Content Generator
- */
-app.post("/api/ai/social-content", async (req, res) => {
-  const { text, title } = req.body;
-  if (!text || typeof text !== "string") {
-    return res.status(400).json({ success: false, error: "Transcription text is required." });
-  }
-
-  try {
-    const prompt = `You are a world-class social media strategist and content creator. Based on the video transcript provided below (Title: "${title || 'Video'}"), generate 4 ready-to-publish social media content variations:
-
-1. Facebook & Instagram Post: Engaging caption with emojis, call to action, and 5-8 relevant hashtags.
-2. X (Twitter) Thread: A 3-4 tweet thread breaking down the main insights clearly.
-3. LinkedIn Post: A professional, insightful post highlighting key takeaways for industry professionals.
-4. YouTube/Video Description: A complete video description with a short intro, bullet highlights, and chapter list.
-
-Format your response cleanly in clear markdown sections using "### 1. Facebook & Instagram Caption", "### 2. X (Twitter) Thread", "### 3. LinkedIn Article", and "### 4. YouTube Description".
-
-Transcript:
-${text}`;
-
-    const response = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
-      contents: [{ text: prompt }]
-    });
-
-    res.json({ success: true, content: response.text?.trim() });
-  } catch (err: any) {
-    console.error("[FB-Transcribe] Social content error:", err);
-    res.status(500).json({ success: false, error: err.message || "Failed to generate social content." });
-  }
-});
-
-/**
- * AI Feature 2: Multilingual Translation
- */
-app.post("/api/ai/translate", async (req, res) => {
-  const { text, targetLanguage } = req.body;
-  if (!text || !targetLanguage) {
-    return res.status(400).json({ success: false, error: "Text and targetLanguage are required." });
-  }
-
-  try {
-    const prompt = `Translate the following video transcript accurately into ${targetLanguage}. Preserve any timestamp tags like [00:15] if present. Return ONLY the translated text cleanly.
-
-Text:
-${text}`;
-
-    const response = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
-      contents: [{ text: prompt }]
-    });
-
-    res.json({ success: true, translation: response.text?.trim() });
-  } catch (err: any) {
-    console.error("[FB-Transcribe] Translation error:", err);
-    res.status(500).json({ success: false, error: err.message || "Failed to translate text." });
-  }
-});
-
-/**
- * AI Feature 3: Interactive Q&A Chatbot ("Chat with Transcript")
- */
-app.post("/api/ai/chat", async (req, res) => {
-  const { transcription, question, history = [] } = req.body;
-  if (!transcription || !question) {
-    return res.status(400).json({ success: false, error: "Transcription and question are required." });
-  }
-
-  try {
-    const systemInstruction = `You are an expert AI Video Assistant. Answer the user's question accurately and concisely based ONLY on the provided video transcript context below. If the answer is not in the transcript, state politely that the transcript doesn't mention it.
-
-Transcript Context:
-${transcription}`;
-
-    const formattedHistory = history.map((item: any) => ({
-      role: item.role === "user" ? "user" : "model",
-      parts: [{ text: item.content }]
-    }));
-
-    const contents = [
-      ...formattedHistory,
-      { role: "user", parts: [{ text: question }] }
-    ];
-
-    const client = getAIClient();
-    const response = await client.models.generateContent({
-      model: "gemini-3.6-flash",
-      contents,
-      config: {
-        systemInstruction
-      }
-    });
-
-    res.json({ success: true, answer: response.text?.trim() });
-  } catch (err: any) {
-    console.error("[FB-Transcribe] Chat error:", err);
-    res.status(500).json({ success: false, error: err.message || "Failed to process chat question." });
-  }
-});
-
-/**
- * AI Feature 4: Deep Insights & Sentiment Analytics
- */
-app.post("/api/ai/insights", async (req, res) => {
-  const { text } = req.body;
-  if (!text) {
-    return res.status(400).json({ success: false, error: "Transcript text is required." });
-  }
-
-  try {
-    const prompt = `Analyze the following video transcript and return a structured JSON response with deep insights.
-
-Format your response strictly as valid JSON with the following structure:
-{
-  "sentiment": "Overall tone and sentiment (e.g., Enthusiastic, Educational, Inspirational, Persuasive, Neutral)",
-  "targetAudience": "Description of the intended audience",
-  "keyTopics": ["Topic 1", "Topic 2", "Topic 3", "Topic 4"],
-  "keyQuotes": ["Quote 1", "Quote 2"],
-  "actionableTakeaways": ["Takeaway 1", "Takeaway 2", "Takeaway 3"]
-}
-
-Transcript:
-${text}`;
-
-    const response = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
-      contents: [{ text: prompt }],
-      config: {
-        responseMimeType: "application/json"
-      }
-    });
-
-    const jsonStr = response.text?.trim() || "{}";
-    const insights = JSON.parse(jsonStr);
-
-    res.json({ success: true, insights });
-  } catch (err: any) {
-    console.error("[FB-Transcribe] Insights error:", err);
-    res.status(500).json({ success: false, error: err.message || "Failed to analyze transcript insights." });
-  }
-});
-
-/**
- * AI Feature 5: Smart Chapters Breakdown
- */
-app.post("/api/ai/chapters", async (req, res) => {
-  const { text } = req.body;
-  if (!text) {
-    return res.status(400).json({ success: false, error: "Transcript text is required." });
-  }
-
-  try {
-    const prompt = `Analyze this transcript and break it into clear timeline chapters with timestamps and short descriptions.
-
-Format each chapter line as:
-[MM:SS] Chapter Title - Short summary description
-
-Transcript:
-${text}`;
-
-    const response = await generateContentWithRetryAndFallback({
-      model: "gemini-3.6-flash",
-      contents: [{ text: prompt }]
-    });
-
-    res.json({ success: true, chapters: response.text?.trim() });
-  } catch (err: any) {
-    console.error("[FB-Transcribe] Chapters error:", err);
-    res.status(500).json({ success: false, error: err.message || "Failed to extract video chapters." });
-  }
-});
-
-/**
- * AI Feature 6: Gemini Text-to-Speech Voice Studio
- */
-app.post("/api/ai/tts", async (req, res) => {
-  const { text, voice = "Kore" } = req.body;
-  if (!text) {
-    return res.status(400).json({ success: false, error: "Text is required for TTS." });
-  }
-
-  try {
-    const client = getAIClient();
-    // Trim text to avoid exceeding TTS audio length limits if very long
-    const cleanText = text.substring(0, 1500).replace(/\[\d{2}:\d{2}\]/g, "").trim();
-
-    const response = await client.models.generateContent({
-      model: "gemini-3.1-flash-tts-preview",
-      contents: [{ parts: [{ text: cleanText }] }],
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: voice }
-          }
-        }
-      }
-    });
-
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (!base64Audio) {
-      throw new Error("No audio payload returned from Gemini TTS engine.");
-    }
-
-    res.json({ success: true, audioBase64: base64Audio, voiceUsed: voice });
-  } catch (err: any) {
-    console.error("[FB-Transcribe] TTS error:", err);
-    res.status(500).json({ success: false, error: err.message || "Failed to synthesize speech." });
-  }
-});
-
-let stripeClient: Stripe | null = null;
-
-function getStripe(): Stripe | null {
-  const key = process.env.STRIPE_SECRET_KEY;
-  if (!key) {
-    return null;
-  }
-  if (!stripeClient) {
-    stripeClient = new Stripe(key, {
-      apiVersion: "2023-10-16" as any,
-    });
-  }
-  return stripeClient;
-}
-
-app.post("/api/donate/checkout", async (req, res) => {
-  const { amount } = req.body;
-  const usdAmount = parseFloat(amount) || 10;
-
-  const stripe = getStripe();
-  if (!stripe) {
-    console.log(`[FB-Transcribe] Stripe secret key missing; running in simulated checkout sandbox mode.`);
-    return res.json({
-      success: true,
-      isMock: true,
-      checkoutUrl: null,
-      message: "Sandbox mode activated! Thank you for simulating a donation of $" + usdAmount + "."
-    });
-  }
-
-  try {
-    const session = await stripe.checkout.sessions.create({
-      payment_method_types: ["card"],
-      line_items: [
-        {
-          price_data: {
-            currency: "usd",
-            product_data: {
-              name: "Donation to Facebook Video Transcriber",
-              description: "Thank you for supporting this free high-precision transcription service!",
-            },
-            unit_amount: Math.round(usdAmount * 100),
-          },
-          quantity: 1,
-        },
-      ],
-      mode: "payment",
-      success_url: `${req.headers.origin || "http://localhost:3000"}/?donation=success&amount=${usdAmount}`,
-      cancel_url: `${req.headers.origin || "http://localhost:3000"}/?donation=cancelled`,
-    });
-
-    res.json({
-      success: true,
-      isMock: false,
-      checkoutUrl: session.url
-    });
-  } catch (error: any) {
-    console.error("[FB-Transcribe] Stripe Session creation failure:", error);
-    res.status(500).json({
-      success: false,
-      error: error.message || "Failed to create Stripe payment checkout session."
-    });
-  }
-});
+// No checkout until trusted receipts, amount/origin validation and reconciliation exist.
+// Fail closed regardless of key presence; never simulate settlement or invoke a payment SDK.
+app.post("/api/donate/checkout", (_req,res)=>res.set("Cache-Control","no-store").status(503).json({success:false,error:"Donations are currently unavailable. No checkout was created."}));
 
 // Dev and build configurations
+return app;
+}
+export const app=createApp();
+
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
@@ -942,4 +577,4 @@ async function startServer() {
   });
 }
 
-startServer();
+if(process.env.NODE_ENV!=='test')void startServer();
