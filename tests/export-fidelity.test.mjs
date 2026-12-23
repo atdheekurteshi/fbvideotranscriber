@@ -1,0 +1,22 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync,writeFileSync} from 'node:fs';import {execFileSync} from 'node:child_process';
+import {transcriptPdf,pdfFont,exportFilename,downloadText,PDF_FALLBACK} from '../.test-build/transcriptExport.mjs';
+import {createHistoryStore,transcriptText} from '../.test-build/transcriptHistory.mjs';
+const font=readFileSync(new URL('../src/assets/DejaVuSans.ttf',import.meta.url)).toString('base64');
+const fixture={title:'Hëna Grüße — saved version '+('Long title '.repeat(50)),urlUsed:'https://example.test/'+('source/'.repeat(120)),detectedLanguage:'Albanian / German',transcription:Array.from({length:110},(_,i)=>`Line ${i}: Hëna është këtu. Grüße, Straße, déjà vu. Ελληνικά. Привет.`).join('\n')};
+test('actual embedded-font multipage PDF preserves Latin/Greek/Cyrillic and wrapped metadata in extracted file',()=>{const doc=transcriptPdf(fixture,font);assert.ok(doc.getNumberOfPages()>2);const path='.test-build/export-fidelity.pdf';writeFileSync(path,Buffer.from(doc.output('arraybuffer')));const text=execFileSync('pdftotext',['-layout',path,'-'],{encoding:'utf8'});for(const word of ['Hëna','është','Grüße','Straße','déjà','Ελληνικά','Привет','Line 109:'])assert.ok(text.includes(word),word);const compact=text.replace(/\s/g,'');assert.ok(compact.includes(fixture.title.replace(/\s/g,'')));assert.ok(compact.includes(fixture.urlUsed.replace(/\s/g,'')));for(let i=0;i<110;i++)assert.ok(text.includes(`Line ${i}:`),String(i));});
+test('complex scripts/supplementary glyphs/control characters fail closed with lossless TXT alternative',()=>{for(const transcription of ['中文','مرحبا','😀','text\u0000']){assert.throws(()=>transcriptPdf({...fixture,transcription},font),e=>e.message===PDF_FALLBACK);assert.equal(transcriptText({title:'Fixture',transcription}),`Title: Fixture\n\n${transcription}`);}});
+test('unsupported glyph in metadata also rejects instead of silently corrupting source/title',()=>{assert.throws(()=>transcriptPdf({...fixture,title:'中文'},font),/Export TXT/);});
+test('safe bounded filenames have stable fallback and cannot introduce directories',()=>{assert.equal(exportFilename('Hëna Grüße','pdf'),'hena_gru_e_transcript.pdf');for(const title of ['','😀','../../x','a'.repeat(1000)]){const name=exportFilename(title,'txt');assert.ok(name.length<=115);assert.doesNotMatch(name,/[\/\\]/);assert.ok(name.endsWith('_transcript.txt'));}});
+test('font HTTP/read failures reject; valid bytes roundtrip with no external resource',async()=>{for(const response of [new Response('',{status:503}),new Response('not a font')])await assert.rejects(pdfFont('fixture',async()=>response));assert.equal(await pdfFont('fixture',async()=>new Response(Buffer.from(font,'base64'))),font);});
+test('TXT keeps exact Unicode/newlines from saved edit after restart, excluding unsaved draft',()=>{const m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)},store=createHistoryStore(storage);store.load();store.save([{id:'one',url:'fixture',title:'Grüße',transcription:'Është\n中文 😀\tend',timestamp:'fixture'}]);const saved=createHistoryStore(storage).load()[0],draft='UNSAVED';assert.equal(transcriptText(saved),'Title: Grüße\n\nËshtë\n中文 😀\tend');assert.ok(!transcriptText(saved).includes(draft));});
+test('TXT click success/failure both remove anchor and revoke URL without touching source',()=>{for(const fail of [false,true]){const events=[],callbacks=[];const anchor={remove(){events.push('remove');},click(){events.push('click');if(fail)throw Error('blocked');}};const env={document:{createElement:()=>anchor,body:{appendChild:()=>events.push('append')}},url:{createObjectURL:()=>{events.push('create');return'blob:fixture';},revokeObjectURL:()=>events.push('revoke')},later:cb=>callbacks.push(cb)};const source='Exact text';if(fail)assert.throws(()=>downloadText(source,'fixture.txt',env));else downloadText(source,'fixture.txt',env);callbacks.forEach(cb=>cb());assert.deepEqual(events,['create','append','click','remove','revoke']);assert.equal(source,'Exact text');}});
+
+
+test('a draft filename remains distinct even with a long or non-Latin title',()=>{
+ for(const title of ['a'.repeat(500),'中文','../../Fixture']){
+  const draft=exportFilename(title,'txt','draft');
+  assert.match(draft,/_draft\.txt$/);
+  assert.doesNotMatch(draft,/[\/\\]/);
+  assert.notEqual(draft,exportFilename(title,'txt'));
+ }
+});
