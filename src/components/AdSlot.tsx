@@ -6,7 +6,7 @@ declare global {
   }
 }
 
-const CLIENT = import.meta.env.VITE_ADSENSE_CLIENT as string | undefined; // e.g. ca-pub-1234567890123456
+const CLIENT = ((import.meta as any).env ?? {}).VITE_ADSENSE_CLIENT as string | undefined; // e.g. ca-pub-1234567890123456
 const SCRIPT_ID = "adsbygoogle-js";
 
 /**

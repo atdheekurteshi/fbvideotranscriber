@@ -1,4 +1,10 @@
-import React, { useState } from "react";
+import {ConfirmedCopy} from './ConfirmedCopy';
+import {createClipboardTask} from '../lib/clipboardTask';
+import {createAudioAttempt} from '../lib/audioLifecycle';
+import NarrationPlayer from './NarrationPlayer';
+import {readTtsResponse} from '../lib/ttsAudio';
+import {readToolResponse} from '../lib/textTools';
+import React, { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Sparkles,
@@ -7,8 +13,6 @@ import {
   BarChart2,
   ListOrdered,
   Volume2,
-  Copy,
-  Check,
   Loader2,
   Play,
   Send,
@@ -23,15 +27,20 @@ import {
 } from "lucide-react";
 
 interface AiStudioHubProps {
+  key?: string;
   transcription: string;
   title: string;
+  clipboardTask: ReturnType<typeof createClipboardTask>;
+  copyScope: unknown;
 }
 
-export default function AiStudioHub({ transcription, title }: AiStudioHubProps) {
+export default function AiStudioHub({ transcription, title, clipboardTask, copyScope }: AiStudioHubProps) {
   const [activeTab, setActiveTab] = useState<
     "social" | "translate" | "chat" | "insights" | "chapters" | "voice"
   >("social");
 
+  const busy=useRef(new Set<string>());
+  const [chatError,setChatError]=useState<string|null>(null);
   // 1. Social Content State
   const [socialContent, setSocialContent] = useState<string | null>(null);
   const [isGeneratingSocial, setIsGeneratingSocial] = useState(false);
@@ -67,21 +76,17 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
   const [chaptersError, setChaptersError] = useState<string | null>(null);
 
   // 6. Voice TTS State
+  const voiceAttempt=useRef(createAudioAttempt());
+  useEffect(()=>()=>{voiceAttempt.current.cancel();},[]);
   const [selectedVoice, setSelectedVoice] = useState("Kore");
+  const [audioVoice,setAudioVoice]=useState<string|null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [isSynthesizingVoice, setIsSynthesizingVoice] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
 
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  const handleCopy = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
-  };
-
   // Generate Social Content
   const handleGenerateSocial = async () => {
+    if(busy.current.has('social'))return;busy.current.add('social');
     setIsGeneratingSocial(true);
     setSocialError(null);
     try {
@@ -90,20 +95,19 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: transcription, title })
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to generate social media content.");
-      }
-      setSocialContent(data.content);
+      const value = await readToolResponse(res,'social');
+      setSocialContent(value);
     } catch (err: any) {
       setSocialError(err.message);
     } finally {
+      busy.current.delete('social');
       setIsGeneratingSocial(false);
     }
   };
 
   // Translate
   const handleTranslate = async () => {
+    if(busy.current.has('translate'))return;busy.current.add('translate');
     setIsTranslating(true);
     setTranslateError(null);
     try {
@@ -112,26 +116,25 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: transcription, targetLanguage: targetLang })
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to translate transcript.");
-      }
-      setTranslatedText(data.translation);
+      const value = await readToolResponse(res,'translate');
+      setTranslatedText(value);
     } catch (err: any) {
       setTranslateError(err.message);
     } finally {
+      busy.current.delete('translate');
       setIsTranslating(false);
     }
   };
 
   // Send Chat Question
   const handleSendChat = async (q?: string) => {
+    if(busy.current.has('chat'))return;busy.current.add('chat');
     const questionToUse = q || chatQuestion;
-    if (!questionToUse.trim()) return;
+    if (!questionToUse.trim()){busy.current.delete('chat');return;}
+    setChatQuestion(questionToUse);setChatError(null);
 
     const newMessages = [...chatMessages, { role: "user" as const, content: questionToUse }];
-    setChatMessages(newMessages);
-    if (!q) setChatQuestion("");
+
     setIsSendingChat(true);
 
     try {
@@ -141,26 +144,22 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
         body: JSON.stringify({
           transcription,
           question: questionToUse,
-          history: chatMessages
+          history: chatMessages.slice(-20)
         })
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to fetch response.");
-      }
-      setChatMessages([...newMessages, { role: "assistant", content: data.answer }]);
+      const value = await readToolResponse(res,'chat');
+      setChatMessages([...newMessages, { role: "assistant", content: value }]);setChatQuestion("");
     } catch (err: any) {
-      setChatMessages([
-        ...newMessages,
-        { role: "assistant", content: `Error: ${err.message}` }
-      ]);
+      setChatError(err.message);
     } finally {
+      busy.current.delete('chat');
       setIsSendingChat(false);
     }
   };
 
   // Analyze Insights
   const handleAnalyzeInsights = async () => {
+    if(busy.current.has('insights'))return;busy.current.add('insights');
     setIsAnalyzingInsights(true);
     setInsightsError(null);
     try {
@@ -169,20 +168,19 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: transcription })
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to analyze transcript.");
-      }
-      setInsightsData(data.insights);
+      const value = await readToolResponse(res,'insights');
+      setInsightsData(value);
     } catch (err: any) {
       setInsightsError(err.message);
     } finally {
+      busy.current.delete('insights');
       setIsAnalyzingInsights(false);
     }
   };
 
   // Extract Chapters
   const handleExtractChapters = async () => {
+    if(busy.current.has('chapters'))return;busy.current.add('chapters');
     setIsExtractingChapters(true);
     setChaptersError(null);
     try {
@@ -191,38 +189,35 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: transcription })
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to extract chapters.");
-      }
-      setChaptersText(data.chapters);
+      const value = await readToolResponse(res,'chapters');
+      setChaptersText(value);
     } catch (err: any) {
       setChaptersError(err.message);
     } finally {
+      busy.current.delete('chapters');
       setIsExtractingChapters(false);
     }
   };
 
   // Synthesize Voice TTS
   const handleSynthesizeVoice = async () => {
+    if(!transcription.trim() || transcription.length>1500 || busy.current.has('voice'))return;busy.current.add('voice');
+    const attempt=voiceAttempt.current.begin();
     setIsSynthesizingVoice(true);
     setVoiceError(null);
     try {
       const res = await fetch("/api/ai/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: transcription, voice: selectedVoice })
+        body: JSON.stringify({ text: transcription, voice: selectedVoice }),
+        signal: attempt.signal
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to synthesize speech.");
-      }
-      // Create data URL from base64 audio
-      setAudioUrl(`data:audio/mp3;base64,${data.audioBase64}`);
+      const audio=await readTtsResponse(res);
+      if(attempt.current()){setAudioUrl(audio.url);setAudioVoice(audio.voice);}
     } catch (err: any) {
-      setVoiceError(err.message);
+      if(attempt.current())setVoiceError("Voice generation was not completed. Previous audio, if any, is kept. Try again.");
     } finally {
-      setIsSynthesizingVoice(false);
+      if(attempt.current()){busy.current.delete('voice');setIsSynthesizingVoice(false);}
     }
   };
 
@@ -234,6 +229,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
 
   return (
     <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 text-white rounded-2xl p-6 md:p-8 shadow-xl border border-slate-800 space-y-6">
+      {chatError&&<p role="alert">{chatError}</p>}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-5">
         <div className="flex items-center gap-2.5">
           <div className="bg-amber-500/10 p-2 rounded-xl border border-amber-500/20 text-amber-400">
@@ -364,22 +360,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
 
             {socialContent && (
               <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-4 relative">
-                <button
-                  onClick={() => handleCopy(socialContent, "social")}
-                  className="absolute top-4 right-4 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copiedKey === "social" ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>Copy All Content</span>
-                    </>
-                  )}
-                </button>
+                <ConfirmedCopy text={socialContent} scope={copyScope} task={clipboardTask} label="Copy posts" className="min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-2 rounded-lg disabled:opacity-50" />
                 <div className="prose prose-invert prose-sm text-slate-300 text-xs leading-relaxed max-h-[400px] overflow-y-auto pr-2 whitespace-pre-wrap">
                   {socialContent}
                 </div>
@@ -445,22 +426,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
                   <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
                     {targetLang} Translation
                   </span>
-                  <button
-                    onClick={() => handleCopy(translatedText, "translate")}
-                    className="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {copiedKey === "translate" ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>Copy Translation</span>
-                      </>
-                    )}
-                  </button>
+                  <ConfirmedCopy text={translatedText} scope={copyScope} task={clipboardTask} label="Copy translation" className="min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-2 rounded-lg disabled:opacity-50" />
                 </div>
                 <p className="text-slate-200 text-xs leading-relaxed whitespace-pre-wrap max-h-[350px] overflow-y-auto pr-2">
                   {translatedText}
@@ -561,6 +527,9 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
             >
               <input
                 type="text"
+                disabled={isSendingChat}
+                maxLength={2000}
+                aria-label="Question about transcript"
                 value={chatQuestion}
                 onChange={(e) => setChatQuestion(e.target.value)}
                 placeholder="Ask any question about the video transcript..."
@@ -720,22 +689,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
 
             {chaptersText && (
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3 relative">
-                <button
-                  onClick={() => handleCopy(chaptersText, "chapters")}
-                  className="absolute top-4 right-4 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copiedKey === "chapters" ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>Copy Chapters</span>
-                    </>
-                  )}
-                </button>
+                <ConfirmedCopy text={chaptersText} scope={copyScope} task={clipboardTask} label="Copy chapters" className="min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-2 rounded-lg disabled:opacity-50" />
                 <div className="font-mono text-xs text-amber-300 leading-relaxed whitespace-pre-wrap max-h-[350px] overflow-y-auto pr-2 pt-2">
                   {chaptersText}
                 </div>
@@ -751,11 +705,13 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
               <div className="flex-1 space-y-1">
                 <h4 className="text-sm font-bold text-white">Gemini AI Text-to-Speech Voice Studio</h4>
                 <p className="text-xs text-slate-400">
-                  Listen to natural audio narration synthesized directly by Gemini TTS voices.
+                  Generate narration for 1–1,500 characters. For longer transcripts, first save a shorter excerpt. Press Play to listen; audio is not saved in history.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <select
+                  disabled={isSynthesizingVoice}
+                  aria-label="Narration voice"
                   value={selectedVoice}
                   onChange={(e) => setSelectedVoice(e.target.value)}
                   className="bg-slate-900 border border-slate-700 text-white text-xs font-bold rounded-xl px-3 py-2.5 focus:outline-none focus:border-amber-500 cursor-pointer"
@@ -768,7 +724,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
                 </select>
                 <button
                   onClick={handleSynthesizeVoice}
-                  disabled={isSynthesizingVoice}
+                  disabled={isSynthesizingVoice || !transcription.trim() || transcription.length>1500}
                   className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   {isSynthesizingVoice ? (
@@ -787,7 +743,7 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
             </div>
 
             {voiceError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
+              <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
                 {voiceError}
               </div>
             )}
@@ -795,9 +751,9 @@ export default function AiStudioHub({ transcription, title }: AiStudioHubProps) 
             {audioUrl && (
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3 text-center">
                 <span className="text-xs font-bold text-amber-400 uppercase tracking-wider block">
-                  AI Narration Ready ({selectedVoice})
+                  Generated audio ({audioVoice}) · press Play
                 </span>
-                <audio controls src={audioUrl} className="w-full max-w-md mx-auto" autoPlay />
+                <NarrationPlayer key={audioUrl} url={audioUrl} />
               </div>
             )}
           </div>

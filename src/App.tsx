@@ -1,3 +1,12 @@
+import {donationReturn} from './lib/donationReturn';
+import {ConfirmedCopy} from './components/ConfirmedCopy';
+import {createClipboardTask} from './lib/clipboardTask';
+import {createExportAttempt} from './lib/exportAttempt';
+import {exportFailure} from './lib/transcriptExport';
+import {createTranscriptionAttempts,readTranscriptionAttempt,TranscriptionResponseTimeout} from './lib/transcriptionAttempt';
+import {readToolResponse} from './lib/textTools';
+import {mediaMetadata,prepareMediaFile,mediaIntakeError} from './lib/mediaIntake';
+import {readTranscriptionResponse} from './lib/transcriptionResponse';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -39,60 +48,26 @@ import {
   Play
 } from "lucide-react";
 import { TranscriptionHistoryItem } from "./types";
-import { jsPDF } from "jspdf";
+import {transcriptPdf,pdfFont,exportFilename,downloadText} from "./lib/transcriptExport";
+import { createHistoryStore, editHistoryDraft, confirmedHistoryEdit, recoverHistoryItem, reconcileOpenTranscript, transcriptText } from "./lib/transcriptHistory";
 import AiStudioHub from "./components/AiStudioHub";
 import AdSlot from "./components/AdSlot";
 
-export default function App() {
-  const [urlInput, setUrlInput] = useState("");
-  const [activeTab, setActiveTab] = useState<"url" | "upload">("upload");
-  const [urlImportEnabled, setUrlImportEnabled] = useState(false);
+// Build-time switch. The Dockerfile builds with VITE_ENABLE_URL_IMPORT=false (upload-only launch).
+const BUILD_ENV: Record<string, string | undefined> = (import.meta as any).env ?? {};
+const URL_IMPORT_ENABLED = BUILD_ENV.VITE_ENABLE_URL_IMPORT !== "false";
 
-  // Server can switch off link import (ENABLE_URL_IMPORT=false) for an upload-only launch.
-  useEffect(() => {
-    fetch("/api/config")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((cfg) => {
-        if (cfg && cfg.urlImportEnabled === true) {
-          setUrlImportEnabled(true);
-          setActiveTab("url");
-        }
-      })
-      .catch(() => {});
-  }, []);
+export default function App() {
+  const intakeView=useRef<object|null>(null);
+  const [urlInput, commitUrlInput] = useState("");
+  const setUrlInput=(value:string)=>{intakeView.current=null;commitUrlInput(value);};
+  const [activeTab, commitActiveTab] = useState<"url" | "upload">(URL_IMPORT_ENABLED ? "url" : "upload");
+  const setActiveTab=(value:typeof activeTab)=>{intakeView.current=null;commitActiveTab(value);};
+  const urlImportEnabled = URL_IMPORT_ENABLED;
   const [mobileActiveTab, setMobileActiveTab] = useState<"workspace" | "history" | "donate">("workspace");
 
-  // Donation state machines
-  const [donationStatus, setDonationStatus] = useState<"idle" | "loading" | "success" | "cancelled">("idle");
-  const [donationAmount, setDonationAmount] = useState<number>(10);
-  const [customDonation, setCustomDonation] = useState<string>("");
-  const [donationMessage, setDonationMessage] = useState<string | null>(null);
-  
-  // Interactive Sandbox Simulator Modal
-  const [showDonationSimulator, setShowDonationSimulator] = useState<boolean>(false);
-  const [simulatorStep, setSimulatorStep] = useState<"form" | "processing" | "success">("form");
-  const [simCardNumber, setSimCardNumber] = useState<string>("4242 4242 4242 4242");
-  const [simCardExpiry, setSimCardExpiry] = useState<string>("12/28");
-  const [simCardCvc, setSimCardCvc] = useState<string>("424");
-  const [simName, setSimName] = useState<string>("");
-  const [simStepMsg, setSimStepMsg] = useState<string>("");
-
-  // Check URL parameters for active donation return tokens
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const donationParam = params.get("donation");
-    const amountParam = params.get("amount");
-    if (donationParam === "success") {
-      setDonationStatus("success");
-      setDonationMessage(`Thank you immensely for your generous support of $${amountParam || '10'}! Your voluntary donation directly keeps this transcription platform free for users worldwide.`);
-      // Smoothly purge URL parameters to maintain tidy navigation state
-      window.history.replaceState({}, document.title, window.location.pathname);
-    } else if (donationParam === "cancelled") {
-      setDonationStatus("cancelled");
-      setDonationMessage("Donation window cancelled. No worries at all—the transcriber is entirely free for everyone!");
-      window.history.replaceState({}, document.title, window.location.pathname);
-    }
-  }, []);
+  const [donationMessage,setDonationMessage]=useState<string|null>(null);
+  useEffect(()=>{const result=donationReturn(window.location.href);if(result){setDonationMessage(result.message);window.history.replaceState(window.history.state,document.title,result.relativeUrl);}},[]);
 
   // Custom language recognition & search filters
   const [selectedLanguage, setSelectedLanguage] = useState<string>("auto");
@@ -102,23 +77,86 @@ export default function App() {
   const [historySearch, setHistorySearch] = useState<string>("");
   
   // File upload state
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [uploadedFile, commitUploadedFile] = useState<File | null>(null);
+  const setUploadedFile=(value:File|null)=>{intakeView.current=null;commitUploadedFile(value);};
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Core app state
   const [isLoading, setIsLoading] = useState(false);
-  const [loadingStep, setLoadingStep] = useState(0);
+  const [transcriptionNotice,setTranscriptionNotice]=useState<string|null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [currentResult, setCurrentResult] = useState<{
+  const [currentResult, commitCurrentResult] = useState<{
+    id: string;
     title: string;
     transcription: string;
     urlUsed?: string;
+    detectedLanguage?: string;
   } | null>(null);
 
+  const clipboardTask=useRef(createClipboardTask());
+  const exportGuard=useRef(createExportAttempt());
+  const [exportError,setExportError]=useState<string|null>(null);
+  const [exportPending,setExportPending]=useState(false);
+  const exportAlive=useRef(true);
+  const renderedPdf=exportGuard.current.signal();
+  const cancelPdf=()=>{if(!exportAlive.current||!renderedPdf||!exportGuard.current.cancel(renderedPdf))return;setExportPending(false);};
+  const setCurrentResult=(value:typeof currentResult)=>{summarySource.current=value;summaryAbort.current?.abort();summaryBusy.current=false;setIsSummarizing(false);clipboardTask.current.invalidate();setCurrentSummary(null);setSummaryError(null);exportGuard.current.cancel();setExportPending(false);setExportError(null);commitCurrentResult(value);};
+  useEffect(()=>{exportAlive.current=true;return()=>{exportAlive.current=false;summarySource.current=null;summaryAbort.current?.abort();clipboardTask.current.invalidate();exportGuard.current.cancel();};},[]);
+
   // History cache
-  const [history, setHistory] = useState<TranscriptionHistoryItem[]>([]);
-  const [copiedState, setCopiedState] = useState(false);
+  const [history, commitHistory] = useState<TranscriptionHistoryItem[]>([]);
+  const latestHistory=useRef(history);
+  const setHistory=(value:TranscriptionHistoryItem[])=>{latestHistory.current=value;commitHistory(value);};
+  const historyStore = useRef<ReturnType<typeof createHistoryStore> | null>(null);
+  const [historyError, commitHistoryError] = useState<string | null>(null);
+  const liveHistoryError=useRef(historyError);
+  const setHistoryError=(value:string|null)=>{liveHistoryError.current=value;commitHistoryError(value);};
+  const [editDraft, commitEditDraft] = useState<string | null>(null);
+  const editVisit=useRef<symbol|null>(null),renderedEditVisit=editVisit.current;
+  const liveEditDraft=useRef(editDraft);
+  const setEditDraft=(value:string|null)=>{if(value===null)editVisit.current=null;liveEditDraft.current=value;commitEditDraft(value);};
+  const [editError, setEditError] = useState<string | null>(null);
+  const editBase=useRef<TranscriptionHistoryItem|null>(null);
+  const uncertainEdit=useRef<TranscriptionHistoryItem|null>(null);
+  const [pendingHistoryItem,commitPendingHistoryItem]=useState<TranscriptionHistoryItem|null>(null);
+  const pendingHistoryRef=useRef<TranscriptionHistoryItem|null>(null);
+  const setPendingHistoryItem=(item:TranscriptionHistoryItem|null)=>{pendingHistoryRef.current=item;commitPendingHistoryItem(item);};
+  const hasSavedTranscript=history.some(item=>item.id===currentResult?.id);
+  const openCopyOnly=!!currentResult&&!historyError&&!pendingHistoryItem&&!hasSavedTranscript;
+  const hasDetachedOpenCopy = () => {
+    const open = summarySource.current;
+    return !!open && !latestHistory.current.some(item => item.id === open.id);
+  };
+  const reloadHistory = () => {
+    if(!exportAlive.current||transcriptionBusy.current)return;
+    try {
+      historyStore.current ??= createHistoryStore(window.localStorage,{kind:'local-demo'});
+      const loaded=historyStore.current.load();
+      setHistory(loaded);
+      const pending=pendingHistoryRef.current;
+      const source=summarySource.current,draft=liveEditDraft.current;
+      const refreshed = pending ? source : reconcileOpenTranscript(source, loaded);
+      // An unchanged refresh keeps the open tools. Recovering an uncertain edit
+      // still closes outputs prepared against its pre-recovery snapshot.
+      if (refreshed !== source || uncertainEdit.current) setCurrentResult(refreshed);
+      if(pending && loaded.some(item=>item.id===pending.id&&JSON.stringify(item)===JSON.stringify(pending))){
+        setPendingHistoryItem(null);setTranscriptionNotice('Reload confirmed this transcript is already saved. No transcription was requested again.');
+      }
+      const confirmed=draft!==null&&source?.id===uncertainEdit.current?.id?confirmedHistoryEdit(loaded,uncertainEdit.current,draft):null;
+      if(confirmed){
+        uncertainEdit.current=null;editBase.current=null;setEditDraft(null);setEditError(null);
+        setTranscriptionNotice('Reload confirmed the saved transcript matches your edit. No rewrite was requested.');
+      }else if(draft!==null){
+        setEditError(loaded.some(item=>item.id===source?.id)
+          ?'History reloaded. Your draft is retained; save checks whether its original transcript changed.'
+          :null);
+      }
+      setHistoryError(null);
+    } catch {
+      setHistoryError("Saved history could not be read. Your stored data is unchanged. Reload history to try again.");
+    }
+  };
 
   // Filter history log items reactively
   const filteredHistory = history.filter(item => {
@@ -136,198 +174,261 @@ export default function App() {
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
 
+  const summarySource=useRef(currentResult);summarySource.current=currentResult;
+  const summaryBusy=useRef(false);
+  const summaryAbort=useRef<AbortController|null>(null);
+  const renderedSummary=summaryAbort.current;
+  const cancelSummary=()=>{
+    if(!exportAlive.current||!renderedSummary||summaryAbort.current!==renderedSummary||!summaryBusy.current||currentResult!==summarySource.current)return;
+    summaryAbort.current=null;renderedSummary.abort();summaryBusy.current=false;setIsSummarizing(false);
+    setSummaryError('Stopped waiting for this summary. Your transcript and previous summary are kept. Data already sent cannot be recalled; server processing may continue.');
+  };
+  useEffect(()=>{summaryBusy.current=false;setIsSummarizing(false);},[currentResult]);
   const handleSummarize = async () => {
-    if (!currentResult || !currentResult.transcription) return;
+    if (!exportAlive.current || !currentResult || currentResult!==summarySource.current || !currentResult.transcription || currentResult.transcription === "No voice activity detected in this recording.") return;
+    if(summaryBusy.current)return;summaryBusy.current=true;
+    const source=currentResult;
+    const controller=new AbortController();summaryAbort.current=controller;
     setIsSummarizing(true);
     setSummaryError(null);
-    setCurrentSummary(null);
+    const current=()=>!controller.signal.aborted&&summaryAbort.current===controller&&exportAlive.current&&summarySource.current===source;
+    let timedOut=false,timer:ReturnType<typeof setTimeout>|undefined,onAbort=()=>{};
+    const cancelled=new Promise<never>((_,reject)=>{onAbort=()=>reject(new DOMException('Cancelled','AbortError'));controller.signal.addEventListener('abort',onAbort,{once:true});});
+    const deadline=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{timedOut=true;reject(Error('Summary deadline'));},45_000);});
     try {
-      const response = await fetch("/api/summarize", {
+      const work=async()=>{const response = await fetch("/api/summarize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: currentResult.transcription })
+        body: JSON.stringify({ text: currentResult.transcription }),signal:controller.signal
       });
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || "Failed to generate AI summary.");
-      }
-      setCurrentSummary(data.summary);
-    } catch (err: any) {
-      setSummaryError(err.message || "An unexpected error occurred during summarization.");
+      if(!current())return;
+      return readToolResponse(response,'summary');};
+      const value=await Promise.race([work(),deadline,cancelled]);
+      if(current())setCurrentSummary(value);
+    } catch {
+      if(current())setSummaryError(timedOut?'Summary took too long. Your transcript and previous summary are kept. Try again when ready. Server processing may continue.':'Summary was not completed. Your transcript and previous summary are kept. Try again.');
     } finally {
-      setIsSummarizing(false);
+      clearTimeout(timer);controller.signal.removeEventListener('abort',onAbort);
+      if(current()){summaryAbort.current=null;summaryBusy.current=false;setIsSummarizing(false);}
+      if(timedOut)controller.abort();
     }
   };
 
-  // Loading state carousel phrases
-  const loaderPhrases = [
-    "Establishing secure handshake with CDN nodes...",
-    "Injecting smart scraper user-agents...",
-    "Extracting video raw stream payload...",
-    "Sending audio packets to AI Engine...",
-    "Synthesizing speech contours & timestamps...",
-    "Assembling highly accurate textual transcription..."
-  ];
+  useEffect(reloadHistory, []);
 
-  // Rotate phrases when loading
-  useEffect(() => {
-    let interval: any;
-    if (isLoading) {
-      setLoadingStep(0);
-      interval = setInterval(() => {
-        setLoadingStep((prev) => (prev + 1) % loaderPhrases.length);
-      }, 3500);
-    } else {
-      setLoadingStep(0);
-    }
-    return () => clearInterval(interval);
-  }, [isLoading]);
-
-  // Load history from localStorage on mount
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem("universal_transcription_history_v2") || localStorage.getItem("fb_transcription_history_v2");
-      if (stored) {
-        setHistory(JSON.parse(stored));
-      }
-    } catch (e) {
-      console.warn("Failed to retrieve cached history from disk.", e);
-    }
-  }, []);
-
-  // Save history helper
   const saveHistory = (updated: TranscriptionHistoryItem[]) => {
-    setHistory(updated);
     try {
-      localStorage.setItem("universal_transcription_history_v2", JSON.stringify(updated));
-    } catch (e) {
-      console.warn("Failed to cache history.", e);
+      if (!historyStore.current) throw new Error('History not ready');
+      historyStore.current.save(updated);
+      setHistory(updated);
+      setHistoryError(null);
+      return true;
+    } catch {
+      setHistoryError("History was not confirmed saved. Keep or export the open transcript, then reload history before trying again.");
+      return false;
     }
   };
 
+  const ownsEditor=()=>exportAlive.current&&renderedEditVisit!==null&&renderedEditVisit===editVisit.current&&currentResult===summarySource.current&&liveEditDraft.current!==null;
+  const editorInputOwner=useRef<object|null>(null),renderedEditorInput={};
+  editorInputOwner.current=renderedEditorInput;
+  const changeEditDraft=(value:string)=>{
+    if(!ownsEditor()||editorInputOwner.current!==renderedEditorInput)return;
+    setEditDraft(value);
+  };
+  const startEdit=()=>{
+    if(!exportAlive.current||transcriptionBusy.current||liveHistoryError.current||liveEditDraft.current!==null||pendingHistoryRef.current||!currentResult||currentResult!==summarySource.current)return;
+    const baseline=latestHistory.current.find(item=>item.id===currentResult.id);if(!baseline)return;
+    uncertainEdit.current=null;editBase.current=baseline;editVisit.current=Symbol('transcript editor');setEditDraft(currentResult.transcription);setEditError(null);
+  };
+  const cancelEdit=()=>{
+    if(!ownsEditor())return;
+    uncertainEdit.current=null;editBase.current=null;setEditDraft(null);setEditError(null);
+  };
+  const saveEdit = () => {
+    if (!ownsEditor()||!currentResult||editDraft===null||editDraft!==liveEditDraft.current||history!==latestHistory.current||!hasSavedTranscript||liveHistoryError.current||transcriptionBusy.current) return;
+    try {
+      const updated = editHistoryDraft(history, editBase.current, editDraft);
+      uncertainEdit.current={...updated.find(item=>item.id===editBase.current!.id)!};
+      if (!saveHistory(updated)) return;
+      uncertainEdit.current=null;
+      setCurrentResult({...currentResult, transcription: editDraft});
+      setEditDraft(null);
+      setEditError(null);
+      setCurrentSummary(null);
+      setSummaryError(null);
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : 'Could not save edits.');
+    }
+  };
+
+  const clearView=useRef<object|null>(null),renderedClearView={};
+  clearView.current=renderedClearView;
+  const ownsClear=()=>exportAlive.current&&clearView.current===renderedClearView&&history===latestHistory.current&&!transcriptionBusy.current&&liveEditDraft.current===null&&!pendingHistoryRef.current&&!liveHistoryError.current;
   const handleClearHistory = () => {
-    if (window.confirm("Are you sure you want to clear your local transcription history?")) {
-      saveHistory([]);
+    if(!ownsClear())return;
+    if (window.confirm("Clear all saved transcripts in this browser and close the workspace, including selected input? Downloads, clipboard copies and server processing are not deleted.")) {
+      if(!ownsClear())return;
+      clearView.current=null;
+      if(!saveHistory([]))return;
+      setCurrentResult(null);editBase.current=null;setEditError(null);
+      setUrlInput('');setUploadedFile(null);setDragActive(false);setErrorText(null);
+      setHistorySearch('');setTranscriptSearch('');setSavedTranscriptSearches([]);
+      setTranscriptionNotice('Local demo history cleared and workspace closed. Downloads, clipboard copies and previously sent data are unchanged.');
     }
   };
 
-  // Convert File to base64
-  const fileToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = () => {
-        const resultString = reader.result as string;
-        // Strip out metadata prefix (e.g., "data:audio/mp3;base64,")
-        const base64Data = resultString.split(",")[1];
-        resolve(base64Data);
-      };
-      reader.onerror = (err) => reject(err);
-    });
+  const retryHistorySave=()=>{
+    const pending=pendingHistoryRef.current;if(!exportAlive.current||!pending||pending!==pendingHistoryItem||history!==latestHistory.current||transcriptionBusy.current||liveHistoryError.current)return;
+    try{
+      if(!saveHistory(recoverHistoryItem(history,pending)))return;
+      setPendingHistoryItem(null);setTranscriptionNotice('Transcript saved to local demo history. No transcription was requested again.');
+    }catch{setHistoryError('The open transcript could not be saved without replacing saved history. Keep or export it, then reload history. No saved transcript was removed.');}
+  };
+  const ownsUnsavedDiscard=()=>exportAlive.current&&!transcriptionBusy.current&&pendingHistoryItem!==null&&pendingHistoryRef.current===pendingHistoryItem&&currentResult!==null&&summarySource.current===currentResult;
+  const discardUnsavedTranscript=()=>{
+    if(!ownsUnsavedDiscard())return;
+    if(!window.confirm('Discard this unsaved transcript from the workspace? This does not change saved history or delete downloads or clipboard copies.'))return;
+    if(!ownsUnsavedDiscard())return;
+    setPendingHistoryItem(null);setCurrentResult(null);editBase.current=null;setEditDraft(null);setEditError(null);
+    setTranscriptionNotice('Unsaved transcript discarded from this workspace. Saved history, downloads and clipboard copies are unchanged.');
+  };
+  const closeOpenCopy = () => {
+    if (!exportAlive.current || !openCopyOnly || currentResult !== summarySource.current ||
+        history !== latestHistory.current || liveHistoryError.current || liveEditDraft.current !== null ||
+        pendingHistoryRef.current || transcriptionBusy.current || !hasDetachedOpenCopy()) return;
+    setCurrentResult(null);
+    setEditError(null);
+    setTranscriptionNotice('Open copy closed. Your saved history is unchanged.');
+  };
+  const canReplaceTranscript=()=>{
+    if(pendingHistoryRef.current){setTranscriptionNotice('Save the open transcript or explicitly discard it before opening or starting another. You can also export or copy it.');return false;}
+    if(liveHistoryError.current){setTranscriptionNotice('Reload history before starting another transcript. The open result remains available to export or copy.');return false;}
+    if (liveEditDraft.current === null && hasDetachedOpenCopy()) {
+      setTranscriptionNotice('Close the open copy before opening or starting another transcript. You can copy or export it first.');
+      return false;
+    }
+    return true;
   };
 
+  const transcriptionBusy=useRef(false);
+  const transcriptionAttempts=useRef(createTranscriptionAttempts());
+  useEffect(()=>()=>transcriptionAttempts.current.cancel(),[]);
+  const renderedTranscription=transcriptionAttempts.current.current();
+  const cancelTranscription=()=>{if(!exportAlive.current||!transcriptionAttempts.current.cancel(renderedTranscription))return;transcriptionBusy.current=false;setIsLoading(false);setTranscriptionNotice('Stopped waiting for this transcription. Your input and previous result remain available. Data already sent cannot be recalled; server processing may continue.');};
+  // Retire submits immediately on input/tab changes, on replacement render and once started.
+  const renderedIntake={};intakeView.current=renderedIntake;
+  const ownsIntake=()=>exportAlive.current&&intakeView.current===renderedIntake;
+  const canEditIntake=()=>ownsIntake()&&!transcriptionBusy.current;
   // Handle URL Form transcription
   const handleUrlSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if(!ownsIntake()||transcriptionBusy.current)return;
+    if(!canReplaceTranscript())return;
+    if (liveEditDraft.current !== null) { setEditError("Save or cancel your edits before starting another transcript."); return; }
     if (!urlInput.trim()) return;
 
+    intakeView.current=null;
+    setEditDraft(null);
+    setEditError(null);
+    const operation=transcriptionAttempts.current.begin();
+    transcriptionBusy.current=true;
+    setTranscriptionNotice(null);
     setIsLoading(true);
     setErrorText(null);
-    setCurrentResult(null);
-    setCurrentSummary(null);
-    setSummaryError(null);
 
+    const inputUrl=urlInput.trim();
     try {
-      const response = await fetch("/api/transcribe", {
+      const data = await readTranscriptionAttempt(operation,{request:signal=>fetch("/api/transcribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: urlInput.trim() }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || "Establishment handshake failed.");
-      }
-
+        body: JSON.stringify({ url: inputUrl }),
+        signal
+      }),read:readTranscriptionResponse});
+      operation.check();
       const outcome = {
+        id: crypto.randomUUID(),
         title: data.title || "Facebook Video/Reel",
         transcription: data.transcription,
-        urlUsed: urlInput.trim()
+        detectedLanguage:data.detectedLanguage,
+        urlUsed: inputUrl
       };
 
       setCurrentResult(outcome);
+      setCurrentSummary(null);
+      setSummaryError(null);
 
       // Add to session list
       const newItem: TranscriptionHistoryItem = {
-        id: crypto.randomUUID(),
-        url: urlInput.trim(),
+        id: outcome.id,
+        url: inputUrl,
         title: outcome.title,
         transcription: outcome.transcription,
+        detectedLanguage:outcome.detectedLanguage,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
-      saveHistory([newItem, ...history]);
+      setPendingHistoryItem(newItem);
+      if(saveHistory([newItem, ...history]))setPendingHistoryItem(null);
 
     } catch (err: any) {
-      setErrorText(err.message || "Something went wrong while connecting with Facebook servers.");
+      if(operation.current())setErrorText(err.message || "Something went wrong while connecting with Facebook servers.");
     } finally {
-      setIsLoading(false);
+      if(operation.finish()){transcriptionBusy.current=false;setIsLoading(false);}
     }
   };
 
   // Handle direct file transcription 
   const handleFileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if(!ownsIntake()||transcriptionBusy.current)return;
+    if(!canReplaceTranscript())return;
+    if (liveEditDraft.current !== null) { setEditError("Save or cancel your edits before starting another transcript."); return; }
     if (!uploadedFile) return;
 
+    intakeView.current=null;
+    setEditDraft(null);
+    setEditError(null);
+    const operation=transcriptionAttempts.current.begin();
+    transcriptionBusy.current=true;
+    setTranscriptionNotice(null);
     setIsLoading(true);
     setErrorText(null);
-    setCurrentResult(null);
-    setCurrentSummary(null);
-    setSummaryError(null);
 
+    const inputFile=uploadedFile;
     try {
-      const base64Bytes = await fileToBase64(uploadedFile);
-      const payload = {
-        fileBytes: base64Bytes,
-        mimeType: uploadedFile.type || "audio/mpeg",
-        filename: uploadedFile.name
-      };
-
-      const response = await fetch("/api/transcribe-file", {
+      const data = await readTranscriptionAttempt(operation,{prepare:()=>prepareMediaFile(inputFile),request:(signal,payload)=>fetch("/api/transcribe-file", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || "Failed to process manual file upload.");
-      }
-
+        body: JSON.stringify(payload),signal
+      }),read:readTranscriptionResponse});
+      operation.check();
       const outcome = {
-        title: data.title || uploadedFile.name,
+        id: crypto.randomUUID(),
+        title: data.title || inputFile.name,
         transcription: data.transcription,
+        detectedLanguage:data.detectedLanguage,
         urlUsed: "Manual upload"
       };
 
       setCurrentResult(outcome);
+      setCurrentSummary(null);
+      setSummaryError(null);
 
       const newItem: TranscriptionHistoryItem = {
-        id: crypto.randomUUID(),
-        url: "Uploaded File: " + uploadedFile.name,
+        id: outcome.id,
+        url: "Uploaded File: " + inputFile.name,
         title: outcome.title,
         transcription: outcome.transcription,
+        detectedLanguage:outcome.detectedLanguage,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
-      saveHistory([newItem, ...history]);
-      setUploadedFile(null); // Reset file selection
+      setPendingHistoryItem(newItem);
+      if(saveHistory([newItem, ...history])){setPendingHistoryItem(null);setUploadedFile(null);}
 
     } catch (err: any) {
-      setErrorText(err.message || "An error occurred during local file speech reading.");
+      if(operation.current())setErrorText(err instanceof TranscriptionResponseTimeout ? err.message : mediaIntakeError(err));
     } finally {
-      setIsLoading(false);
+      if(operation.finish()){transcriptionBusy.current=false;setIsLoading(false);}
     }
   };
 
@@ -335,6 +436,7 @@ export default function App() {
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if(!canEditIntake())return;
     if (e.type === "dragenter" || e.type === "dragover") {
       setDragActive(true);
     } else if (e.type === "dragleave") {
@@ -342,182 +444,58 @@ export default function App() {
     }
   };
 
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const selectMedia=(file:File)=>{
+    try{mediaMetadata(file.name,file.type,file.size);setUploadedFile(file);setErrorText(null);}
+    catch(error){
+      const retained = uploadedFile ? ' The previously selected file is still selected.' : '';
+      setErrorText(mediaIntakeError(error) + retained);
+    }
+  };
+  const handleDrop = (e:React.DragEvent)=>{
+    e.preventDefault();e.stopPropagation();
+    if(!canEditIntake())return;
     setDragActive(false);
-
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      // Limit to 25MB roughly
-      if (file.size > 25 * 1024 * 1024) {
-        alert("The selected file exceeds our 25MB processing limit. Please trim or compress the source file.");
-        return;
-      }
-      setUploadedFile(file);
-    }
+    if(e.dataTransfer.files?.[0])selectMedia(e.dataTransfer.files[0]);
+  };
+  const handleFileSelect = (e:React.ChangeEvent<HTMLInputElement>)=>{
+    if(canEditIntake()&&e.target.files?.[0])selectMedia(e.target.files[0]);
+    e.target.value=""; // Allows explicit retry with the same original file.
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      if (file.size > 25 * 1024 * 1024) {
-        alert("The selected file exceeds our 25MB processing limit. Please trim or compress the source file.");
-        return;
-      }
-      setUploadedFile(file);
-    }
+  const resetFile=()=>{
+    if(!canEditIntake())return;
+    setUploadedFile(null);
+    setDragActive(false);
+    setErrorText(null);
   };
 
-  // Trigger clipboard action
-  const handleCopyText = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedState(true);
-    setTimeout(() => setCopiedState(false), 2000);
+  const ownsExportSource=()=>exportAlive.current&&!!currentResult&&currentResult===summarySource.current;
+  const handleDownloadTxt=(result:{title:string;transcription:string})=>{
+    if(!ownsExportSource())return;
+    setExportError(null);
+    try{downloadText(transcriptText(result),exportFilename(result.title,'txt'),{document,url:URL,later:callback=>setTimeout(callback,1000)});}
+    catch{setExportError('TXT download could not be started. Your saved transcript is unchanged. Try again or copy the text.');}
   };
-
-  // Download transaction output as .txt metadata block
-  const handleDownloadTxt = (result: { title: string; transcription: string }) => {
-    const heading = `Title: ${result.title}\nDate: ${new Date().toLocaleString()}\nTranscription Output:\n========================================\n\n`;
-    const doc = heading + result.transcription;
-    const blob = new Blob([doc], { type: "text/plain;charset=utf-8" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `${result.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_transcript.txt`;
-    link.click();
-  };
-
-  // Download transcription as an elegant PDF using jspdf
-  const handleDownloadPdf = (result: { title: string; transcription: string; urlUsed?: string; detectedLanguage?: string }) => {
+  const handleDownloadDraft = () => {
+    if (!ownsEditor() || !currentResult || !editDraft || editDraft !== liveEditDraft.current) return;
+    setExportError(null);
     try {
-      const doc = new jsPDF();
-      
-      // Page styling
-      doc.setFillColor(15, 23, 42); // slate-900 background header band
-      doc.rect(0, 0, 210, 38, "F");
-      
-      // Header Text
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(16);
-      doc.text("Universal AI Transcriber", 15, 18);
-      
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(203, 213, 225); // slate-300
-      doc.text("High-precision AI Speech Recognition Record", 15, 25);
-      doc.text(`Generated: ${new Date().toLocaleString()}`, 15, 30);
-      
-      // Meta section
-      doc.setTextColor(15, 23, 42); // slate-900
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(11);
-      doc.text("Session Metadata", 15, 50);
-      
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(10);
-      doc.text(`Title: ${result.title}`, 15, 57);
-      doc.text(`Detected Language: ${result.detectedLanguage || "auto-detected"}`, 15, 63);
-      doc.text(`Source Stream: ${result.urlUsed || "Manual Audio File Upload"}`, 15, 69);
-      
-      // Divider line
-      doc.setDrawColor(226, 232, 240); // slate-200
-      doc.setLineWidth(0.5);
-      doc.line(15, 75, 195, 75);
-      
-      // Content title
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(11);
-      doc.text("Transcribed Dialogue", 15, 84);
-      
-      // Body text wrapping
-      doc.setFont("Helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(51, 65, 85); // slate-700
-      
-      const splitText = doc.splitTextToSize(result.transcription, 180);
-      
-      // Handle multi-page pagination carefully
-      let y = 92;
-      for (let i = 0; i < splitText.length; i++) {
-        if (y > 275) {
-          doc.addPage();
-          y = 20; // reset offset on new page
-        }
-        doc.text(splitText[i], 15, y);
-        y += 6;
-      }
-      
-      doc.save(`${result.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_transcript.pdf`);
-    } catch (e: any) {
-      alert("Failed to render PDF document: " + e.message);
-    }
-  };
-
-  // Submit donation checkout session through Stripe backend pipeline
-  const handleDonationCheckout = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setDonationStatus("loading");
-    setDonationMessage(null);
-
-    const amount = donationAmount === 0 ? parseFloat(customDonation) : donationAmount;
-    if (isNaN(amount) || amount <= 0) {
-      setDonationStatus("idle");
-      alert("Please specify a valid voluntary donation value greater than $0.");
-      return;
-    }
-
-    try {
-      const response = await fetch("/api/donate/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount }),
+      downloadText(editDraft, exportFilename(currentResult.title, 'txt', 'draft'), {
+        document, url: URL, later: callback => setTimeout(callback, 1000),
       });
-
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || "Establishment payment session failed.");
-      }
-
-      if (data.isMock) {
-        // Stripe secret key is absent; engage gorgeous fully-customized checkout sandbox simulator!
-        setSimulatorStep("form");
-        setSimStepMsg("");
-        setShowDonationSimulator(true);
-        setDonationStatus("idle");
-      } else if (data.checkoutUrl) {
-        // Safe redirect to standard Stripe billing portal
-        window.location.href = data.checkoutUrl;
-      }
-    } catch (err: any) {
-      setDonationStatus("idle");
-      alert(err.message || "Failed to establish Stripe API connection.");
+    } catch {
+      setExportError('Draft download could not be started. Your edits are still open. Try again or select the draft text to copy it.');
     }
   };
-
-  // Run mock processing delays inside sandbox payment modal
-  const runSimulatedPayment = () => {
-    if (!simName.trim()) {
-      alert("Please fill in your name to authorize the dummy credentials.");
-      return;
-    }
-    setSimulatorStep("processing");
-    setSimStepMsg("Synthesizing dummy Stripe tokens...");
-    
-    setTimeout(() => {
-      setSimStepMsg("Authorizing virtual secure ledger transfer...");
-    }, 1200);
-
-    setTimeout(() => {
-      setSimStepMsg("Clearing simulated credit card settlement...");
-    }, 2400);
-
-    setTimeout(() => {
-      setSimulatorStep("success");
-      const finalAmount = donationAmount === 0 ? parseFloat(customDonation) : donationAmount;
-      setDonationStatus("success");
-      setDonationMessage(`Simulated Success! Thank you immensely, ${simName}, for your virtual donation of $${finalAmount}! This sandbox test demonstrates the full Stripe checkout flow integration successfully.`);
-    }, 3800);
+  const handleDownloadPdf=async(result:{title:string;transcription:string;urlUsed?:string;detectedLanguage?:string})=>{
+    if(!ownsExportSource())return;
+    const attempt=exportGuard.current.begin();if(!attempt)return;setExportPending(true);setExportError(null);
+    const snapshot={...result};
+    try{const font=await pdfFont(new URL('./assets/DejaVuSans.ttf',import.meta.url).href,fetch,{signal:attempt.signal});if(!attempt.current()||!exportAlive.current)return;
+      const doc=transcriptPdf(snapshot,font);if(!attempt.current())return;
+      await doc.save(exportFilename(snapshot.title,'pdf'),{returnPromise:true});
+    }catch(error){if(attempt.current()&&exportAlive.current)setExportError(exportFailure(error));}
+    finally{if(attempt.finish()&&exportAlive.current)setExportPending(false);}
   };
 
   return (
@@ -568,36 +546,8 @@ export default function App() {
         
         {/* Left Side: Workspace Area */}
         <div className={`lg:col-span-8 space-y-6 h-full ${mobileActiveTab === "workspace" ? "block" : "hidden lg:block"}`}>
-          {/* Donation Return Toast/Alert Block */}
-          <AnimatePresence>
-            {donationMessage && (
-              <motion.div
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className={`p-4 rounded-2xl border flex items-start gap-3 shadow-xs relative ${
-                  donationStatus === "success" 
-                    ? "bg-emerald-50 border-emerald-200 text-emerald-950" 
-                    : "bg-amber-50 border-amber-200 text-amber-950"
-                }`}
-              >
-                {donationStatus === "success" ? (
-                  <Sparkles className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5 animate-bounce" />
-                ) : (
-                  <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-                )}
-                <div className="flex-1 pr-6 text-left">
-                  <p className="text-xs leading-relaxed font-sans">{donationMessage}</p>
-                </div>
-                <button
-                  onClick={() => setDonationMessage(null)}
-                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {donationMessage&&<div role="status" className="p-4 rounded-2xl border border-amber-200 bg-amber-50 text-amber-950 flex items-center gap-3"><p className="text-sm flex-1">{donationMessage}</p><button type="button" aria-label="Dismiss payment notice" className="min-h-[44px] px-3" onClick={()=>setDonationMessage(null)}>Dismiss</button></div>}
+
 
           <div>
             {urlImportEnabled && (
@@ -776,42 +726,40 @@ export default function App() {
                     onDragOver={handleDrag}
                     onDragLeave={handleDrag}
                     onDrop={handleDrop}
-                    onClick={() => fileInputRef.current?.click()}
-                    className={`border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition ${
-                      dragActive 
-                        ? "border-slate-900 bg-slate-50" 
-                        : "border-slate-300 hover:border-slate-400 hover:bg-slate-50"
-                    }`}
+                    className={"border-2 border-dashed rounded-xl p-6 text-center transition " +
+                      (dragActive ? "border-slate-900 bg-slate-50" : "border-slate-300")}
                   >
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="audio/*,video/*"
+                      accept=".mp3,.mp4,.m4a,.wav,.webm"
                       onChange={handleFileSelect}
                       className="hidden"
                       disabled={isLoading}
                     />
-
-                    <div className="flex flex-col items-center space-y-2">
-                      <div className="bg-slate-100 p-3 rounded-full text-slate-500">
-                        <UploadCloud className="h-6 w-6" />
-                      </div>
-                      {uploadedFile ? (
-                        <div>
-                          <p className="text-sm font-semibold text-slate-900">{uploadedFile.name}</p>
-                          <p className="text-xs text-slate-400">
+                    <button
+                      type="button"
+                      aria-describedby="media-file-help"
+                      disabled={isLoading}
+                      onClick={() => {
+                        if (canEditIntake()) fileInputRef.current?.click();
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-50"
+                    >
+                      <UploadCloud aria-hidden="true" className="h-5 w-5" />
+                      Choose media file
+                    </button>
+                    <p id="media-file-help" className="mt-2 text-xs text-slate-600">
+                      You can also drag a file here. Supports MP3, MP4, M4A, WAV, or WebM (25 MiB maximum).
+                    </p>
+                    <div role="status" className="mt-2 break-words">
+                      {uploadedFile && (
+                        <>
+                          <p className="text-sm font-semibold text-slate-900">Selected file: <span>{uploadedFile.name}</span></p>
+                          <p className="text-xs text-slate-600">
                             {(uploadedFile.size / (1024 * 1024)).toFixed(2)} MB
                           </p>
-                        </div>
-                      ) : (
-                        <div>
-                          <p className="text-sm font-medium text-slate-700">
-                            Drag & drop your media path here, or click to browse
-                          </p>
-                          <p className="text-xs text-slate-400 mt-1">
-                            Supports MP3, MP4, M4A, WAV, or WebM (Max size: 25MB)
-                          </p>
-                        </div>
+                        </>
                       )}
                     </div>
                   </div>
@@ -821,7 +769,7 @@ export default function App() {
                   {uploadedFile && (
                     <button
                       type="button"
-                      onClick={() => setUploadedFile(null)}
+                      onClick={resetFile}
                       disabled={isLoading}
                       className="px-4 py-3 border border-slate-300 rounded-xl text-slate-600 font-medium text-xs tracking-wider uppercase hover:bg-slate-50"
                     >
@@ -853,6 +801,8 @@ export default function App() {
             <AnimatePresence>
               {errorText && (
                 <motion.div
+                  id="transcription-error"
+                  role="alert"
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: "auto" }}
                   exit={{ opacity: 0, height: 0 }}
@@ -862,16 +812,12 @@ export default function App() {
                   <div>
                     <h4 className="font-bold text-sm text-red-950">Transcription Failed</h4>
                     <p className="text-xs text-red-800 leading-relaxed mt-1">{errorText}</p>
-                    {errorText.toLowerCase().includes("api key") && (
-                      <p className="text-[11px] text-red-700 font-medium mt-2 bg-red-100/60 p-2 rounded-lg border border-red-200">
-                        💡 <strong>Setup Tip:</strong> Configure your <code>GEMINI_API_KEY</code> environment variable in the platform <strong>Settings</strong> menu to enable AI transcription.
-                      </p>
-                    )}
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
 
+            {transcriptionNotice && <p role="status" className="mt-4 text-sm text-slate-700">{transcriptionNotice}</p>}
             {/* In-app loader feedback progress */}
             <AnimatePresence>
               {isLoading && (
@@ -879,29 +825,31 @@ export default function App() {
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
-                  className="absolute inset-0 bg-white/95 flex flex-col items-center justify-center p-6 space-y-4 text-center z-20"
+                  role="region" aria-label="Pending transcription" className="absolute inset-0 bg-white/95 flex flex-col items-center justify-center p-6 space-y-4 text-center z-20"
                 >
                   <div className="relative">
                     <Loader2 className="h-10 w-10 animate-spin text-slate-950" />
                     <Sparkles className="h-4 w-4 text-amber-500 absolute -top-1 -right-1 animate-ping" />
                   </div>
                   <div className="space-y-1">
-                    <h3 className="font-display font-bold text-slate-900 text-md">AI Transcription Operating</h3>
+                    <h3 className="font-display font-bold text-slate-900 text-md">Transcription requested</h3>
                     <div className="h-6 overflow-hidden max-w-sm">
                       <AnimatePresence mode="wait">
                         <motion.p
-                          key={loadingStep}
+                          key="waiting"
                           initial={{ y: 20, opacity: 0 }}
                           animate={{ y: 0, opacity: 1 }}
                           exit={{ y: -20, opacity: 0 }}
                           transition={{ duration: 0.3 }}
                           className="text-xs text-slate-500 font-mono"
                         >
-                          {loaderPhrases[loadingStep]}
+                          Waiting for a response. No result is confirmed yet.
                         </motion.p>
                       </AnimatePresence>
                     </div>
                   </div>
+                  <button type="button" onClick={cancelTranscription} className="min-h-[44px] px-5 py-3 border rounded-xl font-semibold">Cancel transcription</button>
+                  <p className="text-xs text-slate-600">Cancelling stops waiting here. It cannot recall uploaded data or guarantee server processing stops.</p>
                   {/* Subtle decorative progress loader */}
                   <div className="w-48 bg-slate-100 rounded-full h-1 overflow-hidden">
                     <motion.div 
@@ -915,6 +863,15 @@ export default function App() {
             </AnimatePresence>
           </div>
 
+          {exportError && <p role="alert" className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950">{exportError}</p>}
+          {pendingHistoryItem && <section aria-label="Unsaved transcript recovery" className="p-4 rounded-xl border border-amber-300 bg-amber-50 space-y-3">
+            <p role="status">This transcript is open but saving is not confirmed. Keep this page open, or export or copy the result. Reload history to check for a saved version before retrying.</p>
+            <button type="button" onClick={reloadHistory} disabled={isLoading} className="min-h-[44px] border rounded-xl px-4 py-2">Reload history</button>
+            <button type="button" onClick={retryHistorySave} disabled={isLoading||!!historyError} className="min-h-[44px] border rounded-xl px-4 py-2 disabled:opacity-50">Save open transcript</button>
+            <button type="button" onClick={discardUnsavedTranscript} disabled={isLoading} className="min-h-[44px] border rounded-xl px-4 py-2">Discard unsaved transcript</button>
+          </section>}
+          {exportPending && <div><p role="status">Preparing PDF from the open transcript…</p><button type="button" onClick={cancelPdf}>Cancel PDF preparation</button><p className="text-xs">Cancellation cannot recall a download already handed to your browser.</p></div>}
+          <a className="text-xs text-slate-500 underline" href={new URL('./assets/DejaVu-LICENSE.txt',import.meta.url).href} target="_blank" rel="noreferrer">PDF font license</a>
           {/* Results Block */}
           <AnimatePresence>
             {currentResult && (
@@ -961,10 +918,11 @@ export default function App() {
                       Export TXT
                     </button>
                     <button
-                      onClick={() => handleDownloadPdf({
+                      disabled={exportPending} onClick={() => handleDownloadPdf({
                         title: currentResult.title,
                         transcription: currentResult.transcription,
-                        urlUsed: currentResult.urlUsed
+                        urlUsed: currentResult.urlUsed,
+                        detectedLanguage:currentResult.detectedLanguage
                       })}
                       title="Download transcription as a polished PDF document"
                       className="flex items-center gap-1.5 text-xs font-bold border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-2 rounded-xl transition cursor-pointer"
@@ -972,26 +930,7 @@ export default function App() {
                       <FileDown className="h-3.5 w-3.5" />
                       Export PDF
                     </button>
-                    <button
-                      onClick={() => handleCopyText(currentResult.transcription)}
-                      className={`flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer ${
-                        copiedState
-                          ? "bg-emerald-100 border border-emerald-200 text-emerald-800"
-                          : "bg-slate-900 border border-transparent hover:bg-slate-800 text-white"
-                      }`}
-                    >
-                      {copiedState ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                          <span>Copied!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          <span>Copy Text</span>
-                        </>
-                      )}
-                    </button>
+                    <ConfirmedCopy text={currentResult.transcription} scope={currentResult} label="Copy Text" task={clipboardTask.current} />
                   </div>
                 </div>
 
@@ -1009,6 +948,29 @@ export default function App() {
                   )}
                 </div>
 
+                {openCopyOnly && <div className="space-y-2">
+                  <p role="status" className="text-sm text-slate-700">
+                    This transcript is no longer in saved history. Copy or export it before closing this copy or leaving the page.
+                  </p>
+                  {editDraft === null && (
+                    <button type="button" onClick={closeOpenCopy} disabled={isLoading}
+                      className="min-h-[44px] border rounded-xl px-4 py-2 disabled:opacity-50">Close open copy</button>
+                  )}
+                </div>}
+                <div className="space-y-3">
+                  {editDraft === null ? <button type="button" disabled={isLoading || !!historyError || !hasSavedTranscript}
+                    onClick={startEdit} className="min-h-[44px] border rounded-xl px-4 py-2 disabled:opacity-50">Edit transcript</button> : <>
+                    <label htmlFor="transcript-edit" className="block font-semibold">Edit transcript</label>
+                    <textarea id="transcript-edit" value={editDraft} maxLength={1_000_000} onChange={e => changeEditDraft(e.target.value)} className="w-full min-h-48 border rounded-xl p-3" />
+                    <p className="text-sm">{openCopyOnly
+                      ? 'Download your draft before cancelling or leaving the page. The main export buttons use the open transcript.'
+                      : 'The main export buttons use the saved transcript. Download the draft to keep unsaved edits.'}</p>
+                    <button type="button" onClick={handleDownloadDraft} disabled={!editDraft} className="min-h-[44px] border rounded-xl px-4 py-2 disabled:opacity-50">Download draft TXT</button>
+                    <button type="button" onClick={saveEdit} disabled={!!historyError || !hasSavedTranscript || !editDraft.trim()} className="min-h-[44px] border rounded-xl px-4 py-2 disabled:opacity-50">Save edits</button>
+                    <button type="button" onClick={cancelEdit} className="min-h-[44px] border rounded-xl px-4 py-2">Cancel edits</button>
+                  </>}
+                  {editError && <p role="alert">{editError}</p>}
+                </div>
                 {/* AI Summary Panel */}
                 {(isSummarizing || currentSummary || summaryError) && (
                   <motion.div
@@ -1024,19 +986,20 @@ export default function App() {
                     </div>
 
                     {isSummarizing && (
-                      <div className="bg-amber-50/30 border border-amber-100 rounded-xl p-4 flex items-center gap-3 animate-pulse">
+                      <div className="bg-amber-50/30 border border-amber-100 rounded-xl p-4 flex flex-wrap items-center gap-3">
                         <Loader2 className="h-4 w-4 animate-spin text-amber-600 shrink-0" />
-                        <span className="text-xs text-amber-800 font-medium">
-                          Synthesizing core takeaways, themes, and discussions... Generative summary pipeline is active.
+                        <span role="status" className="text-xs text-amber-800 font-medium">
+                          Preparing your summary. You can stop waiting.
                         </span>
+                        <button type="button" onClick={cancelSummary} className="min-h-[44px] px-3 rounded-lg border border-amber-300 text-sm font-semibold text-amber-900">Stop summary</button>
                       </div>
                     )}
 
                     {summaryError && (
-                      <div className="bg-red-50 border border-red-200 text-red-900 p-4 rounded-xl flex items-start gap-3">
+                      <div role="alert" className="bg-red-50 border border-red-200 text-red-900 p-4 rounded-xl flex items-start gap-3">
                         <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
                         <div>
-                          <h4 className="font-bold text-xs text-red-950">Summary Generation Failed</h4>
+                          <h4 className="font-bold text-xs text-red-950">Summary not completed</h4>
                           <p className="text-[11px] text-red-800 leading-relaxed mt-1">{summaryError}</p>
                         </div>
                       </div>
@@ -1046,13 +1009,7 @@ export default function App() {
                       <div className="bg-amber-50/10 border border-amber-100 rounded-xl p-5 relative">
                         {/* Copy Summary Button */}
                         <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                          <button
-                            onClick={() => handleCopyText(currentSummary)}
-                            className="bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 hover:text-slate-900 text-[10px] font-bold px-2.5 py-1 rounded-lg shadow-2xs transition flex items-center gap-1 cursor-pointer"
-                          >
-                            <Copy className="h-2.5 w-2.5" />
-                            <span>Copy Summary</span>
-                          </button>
+                          <ConfirmedCopy text={currentSummary} scope={currentResult} label="Copy Summary" task={clipboardTask.current} />
                         </div>
                         
                         <div className="prose prose-sm text-slate-700 text-xs leading-relaxed max-h-[300px] overflow-y-auto pr-2 mt-4 space-y-2">
@@ -1090,7 +1047,7 @@ export default function App() {
 
                 {currentResult.transcription !== "No voice activity detected in this recording." && (
                   <div className="pt-2">
-                    <AiStudioHub transcription={currentResult.transcription} title={currentResult.title} />
+                    <AiStudioHub key={currentResult.id+currentResult.transcription} transcription={currentResult.transcription} title={currentResult.title} clipboardTask={clipboardTask.current} copyScope={currentResult} />
                   </div>
                 )}
 
@@ -1142,103 +1099,34 @@ export default function App() {
                   Support Free Transcribing
                 </h3>
                 <p className="text-[10px] font-bold text-rose-600 uppercase tracking-wider text-left">
-                  Free for everyone
+                  Optional support
                 </p>
               </div>
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed text-left">
-              This service runs on high-capacity cloud audio nodes. If our application has saved you time, consider supporting us with a small voluntary donation!
+              Thank you for using the transcriber. Payment confirmation must be available before donations can reopen.
             </p>
 
-            {/* Donation Selection Matrix */}
-            <form onSubmit={handleDonationCheckout} className="space-y-4">
-              <div className="grid grid-cols-4 gap-2">
-                {[5, 10, 25, 50].map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => {
-                      setDonationAmount(val);
-                      setCustomDonation("");
-                    }}
-                    className={`py-2 text-xs font-bold rounded-xl transition-all border ${
-                      donationAmount === val
-                        ? "bg-slate-900 text-white border-transparent shadow-xs"
-                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                    }`}
-                  >
-                    ${val}
-                  </button>
-                ))}
-              </div>
-
-              {/* Custom amount toggle option */}
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDonationAmount(0); // 0 corresponds to custom trigger
-                  }}
-                  className={`w-full py-2.5 px-3 text-xs font-bold rounded-xl transition-all border flex items-center justify-between cursor-pointer ${
-                    donationAmount === 0
-                      ? "bg-slate-950 text-white border-transparent"
-                      : "bg-slate-50 text-slate-500 border-slate-200"
-                  }`}
-                >
-                  <span className="text-[11px]">Or provide a custom value</span>
-                  <CreditCard className="h-3.5 w-3.5 text-amber-500" />
-                </button>
-
-                {donationAmount === 0 && (
-                  <div className="relative rounded-xl shadow-3xs">
-                    <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 font-bold text-xs">$</span>
-                    <input
-                      type="number"
-                      required
-                      min="1"
-                      placeholder="Enter custom amount (e.g. 15)"
-                      value={customDonation}
-                      onChange={(e) => setCustomDonation(e.target.value)}
-                      className="block w-full pl-7 pr-3 py-2 border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-rose-500 focus:border-rose-500 text-xs bg-white font-medium"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="submit"
-                disabled={donationStatus === "loading"}
-                className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 px-4 rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer text-xs uppercase tracking-wider"
-              >
-                {donationStatus === "loading" ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Connecting Stripe...
-                  </>
-                ) : (
-                  <>
-                    <Heart className="h-3.5 w-3.5 fill-rose-200" />
-                    Donate ${donationAmount === 0 ? (customDonation || "Custom") : donationAmount} via Stripe
-                  </>
-                )}
-              </button>
-            </form>
+            <p role="status" className="text-sm text-slate-700">Donations are currently unavailable in this build. No checkout or card entry is offered.</p>
           </div>
 
           <div className={`bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 space-y-4 ${mobileActiveTab === "history" ? "block" : "hidden lg:block"}`}>
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex flex-wrap gap-3 items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2 font-display font-extrabold text-sm text-slate-900">
                 <History className="h-4 w-4" />
-                <span>Session Log</span>
+                <span>Local demo history</span>
               </div>
-              {history.length > 0 && (
+              <p className="text-xs text-slate-600 leading-relaxed">History is stored in this browser and shared with anyone using it. No sign-in, private account history or account sync is connected.</p>
+              <button type="button" onClick={reloadHistory} disabled={isLoading} className="min-h-[44px] px-3 py-2 border rounded-xl disabled:opacity-50">Refresh saved history</button>
+             {(history.length > 0 || currentResult) && (
                 <button
+                  disabled={!!historyError || isLoading || editDraft!==null || !!pendingHistoryItem}
                   onClick={handleClearHistory}
                   className="text-[10px] uppercase font-bold text-slate-400 hover:text-red-600 tracking-wider flex items-center gap-1 cursor-pointer"
                 >
                   <Trash2 className="h-3 w-3" />
-                  Clear All
+                  Clear history and workspace
                 </button>
               )}
             </div>
@@ -1250,6 +1138,7 @@ export default function App() {
                 </div>
                 <input
                   type="text"
+                  aria-label="Search local history"
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
                   placeholder="Filter logged sessions..."
@@ -1257,6 +1146,7 @@ export default function App() {
                 />
                 {historySearch && (
                   <button
+                    aria-label="Clear history search"
                     onClick={() => setHistorySearch("")}
                     className="absolute right-2 top-2 text-slate-404 text-slate-400 hover:text-slate-600 cursor-pointer"
                   >
@@ -1282,15 +1172,28 @@ export default function App() {
                   {filteredHistory.map((item) => (
                     <motion.div
                       key={item.id}
+                      role="button"
+                      aria-label={'Open '+item.title}
+                      aria-disabled={isLoading}
+                      tabIndex={isLoading?-1:0}
+                      onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.currentTarget.click();}}}
                       initial={{ opacity: 0, x: 20 }}
                       animate={{ opacity: 1, x: 0 }}
                       exit={{ opacity: 0, x: -20 }}
                       onClick={() => {
+                        if(!exportAlive.current||transcriptionBusy.current)return;
+                        if(!canReplaceTranscript()){setMobileActiveTab('workspace');return;}
+                        if (liveEditDraft.current !== null) { setEditError("Save or cancel your edits before opening another transcript."); setMobileActiveTab("workspace"); return; }
+                        const selected=latestHistory.current.find(row=>row.id===item.id);
+                        if(!selected){setTranscriptionNotice('This transcript is no longer in confirmed history. Reload history to review current records.');return;}
+                        setEditDraft(null);
+                        setEditError(null);
                         setCurrentResult({
-                          title: item.title,
-                          transcription: item.transcription,
-                          urlUsed: item.url,
-                          detectedLanguage: item.detectedLanguage
+                          id: selected.id,
+                          title: selected.title,
+                          transcription: selected.transcription,
+                          urlUsed: selected.url,
+                          detectedLanguage: selected.detectedLanguage
                         });
                         setCurrentSummary(null);
                         setSummaryError(null);
@@ -1357,10 +1260,13 @@ export default function App() {
 
       </main>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 w-full pb-8">
-        <AdSlot slot={import.meta.env.VITE_ADSENSE_SLOT} />
-      </div>
 
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 w-full pb-8">
+        <AdSlot slot={BUILD_ENV.VITE_ADSENSE_SLOT} />
+      </div>
+      {historyError && <div role="alert" className="fixed top-4 left-4 right-4 z-50 bg-amber-50 border border-amber-400 rounded-xl p-4">
+        <p>{historyError}</p><button type="button" className="underline" onClick={reloadHistory}>Reload history</button>
+      </div>}
       {/* Structured Footer */}
       <footer id="fb-footer" className="bg-slate-900 text-slate-500 py-8 border-t border-slate-800 text-center text-xs pb-24 md:pb-8">
         <div className="max-w-7xl mx-auto px-4 space-y-2">
@@ -1415,156 +1321,7 @@ export default function App() {
         </button>
       </div>
 
-      {/* Stripe Sandbox Checkout Simulator Modal */}
-      <AnimatePresence>
-        {showDonationSimulator && (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative text-white space-y-6"
-            >
-              <button
-                onClick={() => {
-                  setShowDonationSimulator(false);
-                  setDonationStatus("idle");
-                }}
-                className="absolute right-4 top-4 text-slate-400 hover:text-white cursor-pointer bg-slate-800 p-1.5 rounded-full transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
 
-              <div className="text-center space-y-1.5">
-                <span className="inline-block text-[9px] uppercase tracking-widest font-mono bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2.5 py-0.5 rounded-full font-bold">
-                  Stripe Gateway Simulator
-                </span>
-                <h3 className="text-lg font-display font-extrabold text-white">
-                  Stripe Test Checkout Sandbox
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Securely testing donation authorization channels
-                </p>
-              </div>
-
-              {simulatorStep === "form" && (
-                <div className="space-y-4">
-                  <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-4 text-xs text-slate-300 space-y-1 text-left">
-                    <p className="font-bold text-slate-200">Payment for:</p>
-                    <p className="text-amber-400 font-medium">Voluntary donation support</p>
-                    <div className="border-t border-slate-700/50 my-2 pt-2 flex justify-between font-bold text-white text-sm">
-                      <span>Total Amount:</span>
-                      <span>${donationAmount === 0 ? customDonation : donationAmount}.00 USD</span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 text-left">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                        Billing Name
-                      </label>
-                      <input
-                        type="text"
-                        value={simName}
-                        onChange={(e) => setSimName(e.target.value)}
-                        placeholder="John Doe"
-                        className="block w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl focus:outline-hidden focus:ring-1 focus:ring-rose-500 text-xs placeholder-slate-500 font-medium text-white"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                        Card Information
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="text"
-                          disabled
-                          value={simCardNumber}
-                          className="block w-full pl-9 pr-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-slate-300 opacity-80"
-                        />
-                        <CreditCard className="h-4 w-4 text-slate-500 absolute left-3 top-3.5" />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Expiry
-                        </label>
-                        <input
-                          type="text"
-                          disabled
-                          value={simCardExpiry}
-                          className="block w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-slate-300 opacity-80 text-center"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          CVC
-                        </label>
-                        <input
-                          type="text"
-                          disabled
-                          value={simCardCvc}
-                          className="block w-full px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-xs text-slate-300 opacity-80 text-center"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={runSimulatedPayment}
-                    className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl transition duration-150 flex items-center justify-center gap-2 cursor-pointer text-xs uppercase tracking-wider mt-2"
-                  >
-                    <Heart className="h-3.5 w-3.5 fill-rose-100" />
-                    Complete Sandbox Payment
-                  </button>
-                  <p className="text-[10px] text-slate-500 text-center">
-                    Simulates standard Stripe checkout webhook flow actions successfully.
-                  </p>
-                </div>
-              )}
-
-              {simulatorStep === "processing" && (
-                <div className="py-12 flex flex-col items-center justify-center space-y-6 text-center">
-                  <div className="relative">
-                    <Loader2 className="h-12 w-12 text-rose-500 animate-spin" />
-                    <Heart className="h-4 w-4 text-rose-400 absolute inset-0 m-auto animate-ping fill-rose-400/20" />
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-sm font-bold text-white">Authorizing Sandbox Channel...</p>
-                    <p className="text-xs text-slate-400 font-mono animate-pulse">{simStepMsg}</p>
-                  </div>
-                </div>
-              )}
-
-              {simulatorStep === "success" && (
-                <div className="py-8 flex flex-col items-center justify-center space-y-6 text-center">
-                  <div className="h-16 w-16 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-full flex items-center justify-center animate-bounce">
-                    <Check className="h-8 w-8" />
-                  </div>
-                  <div className="space-y-2">
-                    <h4 className="text-xl font-display font-bold text-emerald-400">Sandbox Success!</h4>
-                    <p className="text-xs text-slate-300 px-4 leading-relaxed">
-                      Thank you so much! Your simulated checkout session completed cleanly. This verifies our full-stack Stripe integration is fully operational.
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setShowDonationSimulator(false);
-                      setDonationStatus("idle");
-                    }}
-                    className="px-6 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold text-white transition cursor-pointer"
-                  >
-                    Return to Transcriber
-                  </button>
-                </div>
-              )}
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
