@@ -15,18 +15,35 @@ import { readBoundedResponse } from "./server/readBoundedResponse";
 
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+
+// Model ids are configurable so a retired model never takes the site down.
+// gemini-3.5-flash is no longer on Google's price list; gemini-3.6-flash is the default.
+export const TRANSCRIBE_MODEL = process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || "gemini-3.6-flash";
+// Fetching media from social platforms by URL is the riskiest feature (platform ToS,
+// AdSense "download streaming video" policy). The Dockerfile sets ENABLE_URL_IMPORT=false,
+// so deployed builds are upload-only; set it to true there to turn link import back on.
+const urlImportEnabled = () => process.env.ENABLE_URL_IMPORT !== "false";
+
 export function createApp(options:ProviderAccessDependencies={}){
 const app = express();
+// Behind Cloud Run / Render / Fly the client IP arrives in X-Forwarded-For.
+app.set("trust proxy", 1);
+
 app.use(AI_PATHS,requireProviderAccess(()=>providerEnabled(process.env),{...options,limits:options.limits||(()=>usageLimits(process.env))}));
 app.use("/api/transcribe-file",...mediaUploadMiddleware());
+// Upload-only launch: refuse link import before any body parsing, outbound fetch or provider call.
+app.post("/api/transcribe", (_req, res, next) => {
+  if (urlImportEnabled()) return next();
+  res.set("Cache-Control", "no-store").status(404).json({ success: false, error: "Link import is turned off. Please upload the file instead." });
+});
 
 registerTextTools(app,generateContentOnce);
 registerTts(app,generateContentOnce);
 
 // Increase limits to allow uploading medium video/audio file payloads direct to server
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ limit: "50mb", extended: true }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ limit: "1mb", extended: true }));
 
 // Function to get Gemini AI client lazily with up-to-date server-side key
 function getAIClient(): GoogleGenAI {
@@ -322,9 +339,7 @@ app.post("/api/transcribe", async (req, res) => {
 
       const userAgents = [
         "Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
-        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
       ];
 
       outerLoop:
@@ -373,7 +388,7 @@ app.post("/api/transcribe", async (req, res) => {
         try {
           const htmlToAnalyze = html.substring(0, 450000);
           const parserResponse = await generateContentOnce({
-            model: "gemini-3.5-flash",
+            model: TRANSCRIBE_MODEL,
             contents: [
               {
                 text: `You are an expert web scraper. Analyze this ${platform.name} page HTML source code and find any direct playable video/audio stream or MP4/M4A URL (e.g. CDN video link, og:video, googlevideo.com, tiktokcdn, fbcdn, pinimg, etc.).
@@ -448,7 +463,7 @@ ${htmlToAnalyze}`
     promptInstruction += "If no human speech is present in the recording, output 'LANGUAGE: None' then 'No voice activity detected in this recording.'";
 
     const geminiResponse = await generateContentOnce({
-      model: "gemini-3.5-flash",
+      model: TRANSCRIBE_MODEL,
       contents: [
         {
           inlineData: {
@@ -515,7 +530,7 @@ app.post("/api/transcribe-file", async (req, res) => {
     promptInstruction += "If there are no spoken voices or human speech in the file, still output the 'LANGUAGE: None' line, then followed by exactly: 'No voice activity detected in this recording.'";
 
     const geminiResponse = await generateContentOnce({
-      model: "gemini-3.5-flash",
+      model: TRANSCRIBE_MODEL,
       contents: [
         {
           inlineData: {

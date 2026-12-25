@@ -51,13 +51,19 @@ import { TranscriptionHistoryItem } from "./types";
 import {transcriptPdf,pdfFont,exportFilename,downloadText} from "./lib/transcriptExport";
 import { createHistoryStore, editHistoryDraft, confirmedHistoryEdit, recoverHistoryItem, reconcileOpenTranscript, transcriptText } from "./lib/transcriptHistory";
 import AiStudioHub from "./components/AiStudioHub";
+import AdSlot from "./components/AdSlot";
+
+// Build-time switch. The Dockerfile builds with VITE_ENABLE_URL_IMPORT=false (upload-only launch).
+const BUILD_ENV: Record<string, string | undefined> = (import.meta as any).env ?? {};
+const URL_IMPORT_ENABLED = BUILD_ENV.VITE_ENABLE_URL_IMPORT !== "false";
 
 export default function App() {
   const intakeView=useRef<object|null>(null);
   const [urlInput, commitUrlInput] = useState("");
   const setUrlInput=(value:string)=>{intakeView.current=null;commitUrlInput(value);};
-  const [activeTab, commitActiveTab] = useState<"url" | "upload">("url");
+  const [activeTab, commitActiveTab] = useState<"url" | "upload">(URL_IMPORT_ENABLED ? "url" : "upload");
   const setActiveTab=(value:typeof activeTab)=>{intakeView.current=null;commitActiveTab(value);};
+  const urlImportEnabled = URL_IMPORT_ENABLED;
   const [mobileActiveTab, setMobileActiveTab] = useState<"workspace" | "history" | "donate">("workspace");
 
   const [donationMessage,setDonationMessage]=useState<string|null>(null);
@@ -544,6 +550,7 @@ export default function App() {
 
 
           <div>
+            {urlImportEnabled && (
             <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
               <span className="inline-flex items-center gap-1 text-[10px] uppercase font-mono font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
                 <Youtube className="h-3 w-3" /> YouTube
@@ -567,16 +574,22 @@ export default function App() {
                 <Twitter className="h-3 w-3" /> X / Twitter
               </span>
             </div>
+            )}
             <h1 className="text-2xl sm:text-3xl md:text-4xl font-display font-extrabold text-slate-900 tracking-tight sm:leading-none">
               Universal AI Media & Video Transcriber
             </h1>
             <p className="mt-2 text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
-              Transcribe public videos, reels, shorts, and audio links from <strong>YouTube, TikTok, Snapchat, Pinterest, Instagram, Facebook, X</strong> or your local files with Gemini AI speech recognition.
+              {urlImportEnabled ? (
+                <>Transcribe public videos, reels, shorts, and audio links from <strong>YouTube, TikTok, Snapchat, Pinterest, Instagram, Facebook, X</strong> or your local files with Gemini AI speech recognition.</>
+              ) : (
+                <>Upload your own audio or video file (MP3, MP4, M4A, WAV, WebM up to 25MB) and get an accurate AI transcript, summary, translation and more in seconds.</>
+              )}
             </p>
           </div>
 
           {/* Toggle Tab Selection */}
           <div className="bg-slate-200/50 p-1 rounded-xl flex space-x-1 border border-slate-200/80 max-w-sm">
+            {urlImportEnabled && (
             <button
               onClick={() => { setActiveTab("url"); setErrorText(null); }}
               className={`flex-1 py-2 px-3 text-sm font-medium rounded-lg transition-all flex items-center justify-center gap-2 ${
@@ -588,6 +601,7 @@ export default function App() {
               <Link className="h-4 w-4" />
               Paste Video URL
             </button>
+            )}
             <button
               onClick={() => { setActiveTab("upload"); setErrorText(null); }}
               className={`flex-1 py-2 px-3 text-sm font-medium rounded-lg transition-all flex items-center justify-center gap-2 ${
@@ -1223,14 +1237,14 @@ export default function App() {
                 <span className="h-5 w-5 rounded-full bg-slate-800 text-slate-100 flex items-center justify-center font-mono font-bold shrink-0">1</span>
                 <div className="text-left">
                   <h5 className="font-bold text-slate-200">Submit Content</h5>
-                  <p>Input a public Facebook Video/Reel connection link, or browse a direct file on your storage disk.</p>
+                  <p>Choose an audio or video file from your device (up to 25MB).</p>
                 </div>
               </li>
               <li className="flex items-start gap-2">
                 <span className="h-5 w-5 rounded-full bg-slate-800 text-slate-100 flex items-center justify-center font-mono font-bold shrink-0">2</span>
                 <div className="text-left">
-                  <h5 className="font-bold text-slate-200">Stream Downloaded Track</h5>
-                  <p>In-app decoders extract the underlying video packets and encode them cleanly on our server.</p>
+                  <h5 className="font-bold text-slate-200">Secure Processing</h5>
+                  <p>Your file is sent securely to the AI engine and is not stored on our servers.</p>
                 </div>
               </li>
               <li className="flex items-start gap-2">
@@ -1246,16 +1260,25 @@ export default function App() {
 
       </main>
 
+
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 w-full pb-8">
+        <AdSlot slot={BUILD_ENV.VITE_ADSENSE_SLOT} />
+      </div>
       {historyError && <div role="alert" className="fixed top-4 left-4 right-4 z-50 bg-amber-50 border border-amber-400 rounded-xl p-4">
         <p>{historyError}</p><button type="button" className="underline" onClick={reloadHistory}>Reload history</button>
       </div>}
       {/* Structured Footer */}
       <footer id="fb-footer" className="bg-slate-900 text-slate-500 py-8 border-t border-slate-800 text-center text-xs pb-24 md:pb-8">
         <div className="max-w-7xl mx-auto px-4 space-y-2">
-          <p className="font-medium text-slate-400">&copy; 2026 FB Transcriber. Built using secure full-stack Cloud Native workspace.</p>
+          <p className="font-medium text-slate-400">&copy; 2026 Universal AI Transcriber</p>
           <p className="text-slate-600 text-[10px] leading-relaxed max-w-lg mx-auto">
-            Disclaimer: Public video content remains the copyright of its original owners. Always verify permission models when archiving or citing transcribed logs externally.
+            Only transcribe media you own or have permission to use. Video content remains the copyright of its original owners.
           </p>
+          <nav aria-label="Legal" className="flex justify-center gap-4 pt-2 text-slate-400">
+            <a href="/privacy.html" className="hover:text-white underline-offset-2 hover:underline">Privacy Policy</a>
+            <a href="/terms.html" className="hover:text-white underline-offset-2 hover:underline">Terms of Use</a>
+            <a href="/imprint.html" className="hover:text-white underline-offset-2 hover:underline">Imprint (Impressum)</a>
+          </nav>
         </div>
       </footer>
 
