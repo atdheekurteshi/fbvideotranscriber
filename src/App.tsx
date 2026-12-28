@@ -582,7 +582,7 @@ export default function App() {
               {urlImportEnabled ? (
                 <>Transcribe public videos, reels, shorts, and audio links from <strong>YouTube, TikTok, Snapchat, Pinterest, Instagram, Facebook, X</strong> or your local files with Gemini AI speech recognition.</>
               ) : (
-                <>Upload your own audio or video file (MP3, MP4, M4A, WAV, WebM up to 25MB) and get an accurate AI transcript, summary, translation and more in seconds.</>
+                <>Upload your own audio or video file (MP3, MP4, M4A, WAV, WebM up to 23MB) and get an accurate AI transcript, summary, translation and more in seconds.</>
               )}
             </p>
           </div>
@@ -750,7 +750,7 @@ export default function App() {
                       Choose media file
                     </button>
                     <p id="media-file-help" className="mt-2 text-xs text-slate-600">
-                      You can also drag a file here. Supports MP3, MP4, M4A, WAV, or WebM (25 MiB maximum).
+                      You can also drag a file here. Supports MP3, MP4, M4A, WAV, or WebM (23MB maximum).
                     </p>
                     <div role="status" className="mt-2 break-words">
                       {uploadedFile && (
@@ -1237,7 +1237,7 @@ export default function App() {
                 <span className="h-5 w-5 rounded-full bg-slate-800 text-slate-100 flex items-center justify-center font-mono font-bold shrink-0">1</span>
                 <div className="text-left">
                   <h5 className="font-bold text-slate-200">Submit Content</h5>
-                  <p>Choose an audio or video file from your device (up to 25MB).</p>
+                  <p>Choose an audio or video file from your device (up to 23MB).</p>
                 </div>
               </li>
               <li className="flex items-start gap-2">
