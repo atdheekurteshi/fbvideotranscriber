@@ -1,17 +1,19 @@
 export const MEDIA_READ_TIMEOUT = 'The selected file took too long to read. Your selected file remains available. Please try again.';
-export const MAX_MEDIA_BYTES=25*1024*1024;
+export const SERVER_BUSY='Many people are transcribing right now. Your selected file remains available. Please try again in a minute.';
+// Base64 adds a third; 23 MiB keeps the request under Cloud Run's 32 MiB limit.
+export const MAX_MEDIA_BYTES=23*1024*1024;
 export const MAX_MEDIA_BASE64=Math.ceil(MAX_MEDIA_BYTES/3)*4;
 /** Only controlled validation guidance may be shown; platform errors can contain private paths. */
 export function mediaIntakeError(error:unknown){
  let message:unknown;try{message=(error as {message?:unknown})?.message;}catch{}
- const safe=[MEDIA_READ_TIMEOUT,'Use a media filename without folders, up to 255 characters.','Choose a nonempty media file up to 25 MiB.','Choose an MP3, MP4, M4A, WAV or WebM file.','The media file type could not be verified.','The filename and media type do not match.','The media file could not be read completely.','The file does not have a supported media header. Choose an original MP3, MP4, M4A, WAV or WebM file.'];
+ const safe=[MEDIA_READ_TIMEOUT,SERVER_BUSY,'Use a media filename without folders, up to 255 characters.','Choose a nonempty media file up to 23 MB.','Choose an MP3, MP4, M4A, WAV or WebM file.','The media file type could not be verified.','The filename and media type do not match.','The media file could not be read completely.','The file does not have a supported media header. Choose an original MP3, MP4, M4A, WAV or WebM file.'];
  return typeof message==='string'&&safe.includes(message)?message:'File transcription could not finish. Your selected file remains available. Please try again.';
 }
 type Kind='mp3'|'mp4'|'m4a'|'wav'|'webm';
 const types:Record<Kind,string>={mp3:'audio/mpeg',mp4:'video/mp4',m4a:'audio/mp4',wav:'audio/wav',webm:'video/webm'};
 export function mediaMetadata(name:unknown,mime:unknown,size:number){
  if(typeof name!=='string'||!name.trim()||name.length>255||/[\\/\u0000-\u001f\u007f]/.test(name))throw Error('Use a media filename without folders, up to 255 characters.');
- if(!Number.isSafeInteger(size)||size<=0||size>MAX_MEDIA_BYTES)throw Error('Choose a nonempty media file up to 25 MiB.');
+ if(!Number.isSafeInteger(size)||size<=0||size>MAX_MEDIA_BYTES)throw Error('Choose a nonempty media file up to 23 MB.');
  const kind=name.toLowerCase().split('.').pop() as Kind;if(!Object.hasOwn(types,kind))throw Error('Choose an MP3, MP4, M4A, WAV or WebM file.');
  if(typeof mime!=='string'||mime.length>100)throw Error('The media file type could not be verified.');
  const aliases:Record<string,string>={'audio/mp3':'audio/mpeg','audio/x-wav':'audio/wav','audio/wave':'audio/wav','audio/x-m4a':'audio/mp4','video/x-m4v':'video/mp4'};

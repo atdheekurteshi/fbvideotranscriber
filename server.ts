@@ -3,6 +3,8 @@ import type {ProviderAccessDependencies} from './server/providerAccess';
 import {registerTts} from './server/tts';
 import {registerTextTools} from './server/textTools';
 import {mediaUploadMiddleware} from './server/mediaUpload';
+import {holdUpload,uploadBudgetBytes,uploadCapacity} from './server/uploadCapacity';
+import {staticSite} from './server/staticSite';
 import {AI_PATHS,providerEnabled,requireProviderAccess,callProviderOnce,parsedTranscript} from './server/providerAccess';
 import express from "express";
 import path from "path";
@@ -30,6 +32,8 @@ const app = express();
 // Behind Cloud Run / Render / Fly the client IP arrives in X-Forwarded-For.
 app.set("trust proxy", 1);
 
+// Runs before the access gate so a busy answer never uses up a daily request.
+app.use("/api/transcribe-file",uploadCapacity(uploadBudgetBytes(process.env)));
 app.use(AI_PATHS,requireProviderAccess(()=>providerEnabled(process.env),{...options,limits:options.limits||(()=>usageLimits(process.env))}));
 app.use("/api/transcribe-file",...mediaUploadMiddleware());
 // Upload-only launch: refuse link import before any body parsing, outbound fetch or provider call.
@@ -529,7 +533,7 @@ app.post("/api/transcribe-file", async (req, res) => {
 
     promptInstruction += "If there are no spoken voices or human speech in the file, still output the 'LANGUAGE: None' line, then followed by exactly: 'No voice activity detected in this recording.'";
 
-    const geminiResponse = await generateContentOnce({
+    const geminiResponse = await holdUpload(res,()=>generateContentOnce({
       model: TRANSCRIBE_MODEL,
       contents: [
         {
@@ -542,7 +546,7 @@ app.post("/api/transcribe-file", async (req, res) => {
           text: promptInstruction
         }
       ]
-    });
+    }));
 
     const {transcription:finalTranscription,detectedLanguage}=parsedTranscript(geminiResponse.text,geminiResponse.candidates?.[0]?.finishReason);
 
@@ -580,7 +584,7 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(...staticSite(distPath));
     // Serve index.html for other assets
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
