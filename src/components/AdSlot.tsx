@@ -41,7 +41,7 @@ export default function AdSlot({ slot, className = "" }: { slot?: string; classN
 
   return (
     <div className={`w-full overflow-hidden ${className}`} aria-label="Advertisement">
-      <p className="text-[10px] uppercase tracking-wide text-slate-400 mb-1">Advertisement</p>
+      <p className="text-sm text-muted mb-1">Advertisement</p>
       <ins
         className="adsbygoogle"
         style={{ display: "block" }}

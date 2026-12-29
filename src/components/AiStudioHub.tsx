@@ -5,26 +5,6 @@ import NarrationPlayer from './NarrationPlayer';
 import {readTtsResponse} from '../lib/ttsAudio';
 import {readToolResponse} from '../lib/textTools';
 import React, { useState, useRef, useEffect } from "react";
-import { motion, AnimatePresence } from "motion/react";
-import {
-  Sparkles,
-  Languages,
-  MessageSquare,
-  BarChart2,
-  ListOrdered,
-  Volume2,
-  Loader2,
-  Play,
-  Send,
-  RefreshCw,
-  Share2,
-  Bot,
-  User,
-  Quote,
-  Target,
-  Smile,
-  ChevronDown
-} from "lucide-react";
 
 interface AiStudioHubProps {
   key?: string;
@@ -127,9 +107,9 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
   };
 
   // Send Chat Question
-  const handleSendChat = async (q?: string) => {
+  const handleSendChat = async () => {
     if(busy.current.has('chat'))return;busy.current.add('chat');
-    const questionToUse = q || chatQuestion;
+    const questionToUse = chatQuestion;
     if (!questionToUse.trim()){busy.current.delete('chat');return;}
     setChatQuestion(questionToUse);setChatError(null);
 
@@ -227,538 +207,142 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
     "Dutch", "Korean", "Russian", "Polish", "Swedish", "Greek", "Vietnamese"
   ];
 
+  const tabs = [
+    ["social", "Posts"], ["translate", "Translate"], ["chat", "Ask"],
+    ["insights", "Key points"], ["chapters", "Chapters"], ["voice", "Read aloud"]
+  ] as const;
+  const moveTab = (e: React.KeyboardEvent, index: number) => {
+    const next = e.key === "ArrowRight" ? index + 1 : e.key === "ArrowLeft" ? index - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
+    if (next === null) return;
+    e.preventDefault();
+    const id = tabs[(next + tabs.length) % tabs.length][0];
+    setActiveTab(id);
+    document.getElementById(`tool-tab-${id}`)?.focus();
+  };
+  const errorBox = (message: string | null) => message && <p role="alert" className="notice-error">{message}</p>;
+  const resultText = "max-w-[68ch] break-words whitespace-pre-wrap";
+
   return (
-    <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 text-white rounded-2xl p-6 md:p-8 shadow-xl border border-slate-800 space-y-6">
-      {chatError&&<p role="alert">{chatError}</p>}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-5">
-        <div className="flex items-center gap-2.5">
-          <div className="bg-amber-500/10 p-2 rounded-xl border border-amber-500/20 text-amber-400">
-            <Sparkles className="h-5 w-5 animate-pulse" />
-          </div>
-          <div>
-            <h3 className="font-display font-extrabold text-lg text-white tracking-tight flex items-center gap-2">
-              Gemini AI Super-Suite
-            </h3>
-            <p className="text-xs text-slate-400">
-              Transform your transcript into social posts, translations, Q&A chat, voice audio, & analytics.
-            </p>
-          </div>
-        </div>
+    <section aria-labelledby="tools-heading" className="border-t border-line pt-6">
+      <h2 id="tools-heading" className="text-xl font-bold">Use this transcript</h2>
+      <div role="tablist" aria-label="Transcript tools" className="mt-2 flex flex-wrap gap-x-6 border-b border-line">
+        {tabs.map(([id, label], index) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={`tool-tab-${id}`}
+            aria-selected={activeTab === id}
+            aria-controls="tool-panel"
+            tabIndex={activeTab === id ? 0 : -1}
+            onClick={() => setActiveTab(id)}
+            onKeyDown={e => moveTab(e, index)}
+            className={`tab ${activeTab === id ? "tab-active" : ""}`}
+          >{label}</button>
+        ))}
       </div>
 
-      {/* Feature Navigation Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-        <button
-          onClick={() => setActiveTab("social")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "social"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <Share2 className="h-3.5 w-3.5" />
-          Social Content Studio
-        </button>
+      <div role="tabpanel" id="tool-panel" aria-labelledby={`tool-tab-${activeTab}`} className="space-y-5 pt-5">
+        {activeTab === "social" && <>
+          <p className="text-muted">Drafts for Facebook, Instagram, X, LinkedIn and YouTube, based on what was said.</p>
+          <button type="button" onClick={handleGenerateSocial} disabled={isGeneratingSocial} className="btn">{isGeneratingSocial ? "Writing posts…" : "Write posts"}</button>
+          {errorBox(socialError)}
+          {socialContent && <>
+            <p className={resultText}>{socialContent}</p>
+            <ConfirmedCopy text={socialContent} scope={copyScope} task={clipboardTask} label="Copy posts" className="btn" />
+          </>}
+        </>}
 
-        <button
-          onClick={() => setActiveTab("translate")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "translate"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <Languages className="h-3.5 w-3.5" />
-          AI Translation
-        </button>
+        {activeTab === "translate" && <>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="font-semibold">
+              <span className="mb-1 block">Translate into</span>
+              <select value={targetLang} onChange={(e) => setTargetLang(e.target.value)} className="field font-normal">
+                {languagesList.map((lang) => <option key={lang} value={lang}>{lang}</option>)}
+              </select>
+            </label>
+            <button type="button" onClick={handleTranslate} disabled={isTranslating} className="btn">{isTranslating ? "Translating…" : "Translate"}</button>
+          </div>
+          {errorBox(translateError)}
+          {translatedText && <>
+            <p className={resultText}>{translatedText}</p>
+            <ConfirmedCopy text={translatedText} scope={copyScope} task={clipboardTask} label="Copy translation" className="btn" />
+          </>}
+        </>}
 
-        <button
-          onClick={() => setActiveTab("chat")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "chat"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <MessageSquare className="h-3.5 w-3.5" />
-          Chat with Video
-        </button>
+        {activeTab === "chat" && <>
+          <p className="text-muted">Answers come only from this transcript.</p>
+          {chatMessages.length > 0 && (
+            <div className="max-w-[68ch] space-y-5">
+              {chatMessages.map((msg, idx) => (
+                <p key={idx} className={`break-words whitespace-pre-wrap ${msg.role === "user" ? "font-bold" : ""}`}>
+                  <span className="sr-only">{msg.role === "user" ? "You asked: " : "Answer: "}</span><span>{msg.content}</span>
+                </p>
+              ))}
+            </div>
+          )}
+          {isSendingChat && <p role="status" className="text-muted">Looking through the transcript…</p>}
+          {errorBox(chatError)}
+          <form onSubmit={(e) => { e.preventDefault(); handleSendChat(); }} className="flex gap-3">
+            <input
+              type="text"
+              disabled={isSendingChat}
+              maxLength={2000}
+              aria-label="Question about transcript"
+              value={chatQuestion}
+              onChange={(e) => setChatQuestion(e.target.value)}
+              placeholder="What was decided about the budget?"
+              className="field min-w-0 flex-1"
+            />
+            <button type="submit" disabled={isSendingChat || !chatQuestion.trim()} className="btn">Ask</button>
+          </form>
+        </>}
 
-        <button
-          onClick={() => setActiveTab("insights")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "insights"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <BarChart2 className="h-3.5 w-3.5" />
-          Deep Insights
-        </button>
+        {activeTab === "insights" && <>
+          <p className="text-muted">Tone, audience, topics, quotes and next steps.</p>
+          <button type="button" onClick={handleAnalyzeInsights} disabled={isAnalyzingInsights} className="btn">{isAnalyzingInsights ? "Reading the transcript…" : "Find key points"}</button>
+          {errorBox(insightsError)}
+          {insightsData && (
+            <dl className="max-w-[68ch] space-y-5">
+              <div><dt className="font-bold">Tone</dt><dd>{insightsData.sentiment}</dd></div>
+              <div><dt className="font-bold">Audience</dt><dd>{insightsData.targetAudience}</dd></div>
+              <div><dt className="font-bold">Topics</dt><dd>{insightsData.keyTopics?.join(", ")}</dd></div>
+              <div><dt className="font-bold">Quotes</dt>{insightsData.keyQuotes?.map((quote, i) => <dd key={i} className="mt-1">"{quote}"</dd>)}</div>
+              <div><dt className="font-bold">Next steps</dt><dd><ul className="mt-1 list-disc space-y-1 pl-5">{insightsData.actionableTakeaways?.map((item, i) => <li key={i}>{item}</li>)}</ul></dd></div>
+            </dl>
+          )}
+        </>}
 
-        <button
-          onClick={() => setActiveTab("chapters")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "chapters"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <ListOrdered className="h-3.5 w-3.5" />
-          Smart Chapters
-        </button>
+        {activeTab === "chapters" && <>
+          <p className="text-muted">Chapter titles for a video description. Times are estimates, so check them against your video.</p>
+          <button type="button" onClick={handleExtractChapters} disabled={isExtractingChapters} className="btn">{isExtractingChapters ? "Writing chapters…" : "Write chapters"}</button>
+          {errorBox(chaptersError)}
+          {chaptersText && <>
+            <p className={resultText}>{chaptersText}</p>
+            <ConfirmedCopy text={chaptersText} scope={copyScope} task={clipboardTask} label="Copy chapters" className="btn" />
+          </>}
+        </>}
 
-        <button
-          onClick={() => setActiveTab("voice")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "voice"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <Volume2 className="h-3.5 w-3.5" />
-          Voice TTS Studio
-        </button>
+        {activeTab === "voice" && <>
+          <p className="text-muted">Works for transcripts up to 1,500 characters. {transcription.length > 1500 && `This one has ${transcription.length.toLocaleString("en")}. `}</p>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="font-semibold">
+              <span className="mb-1 block">Voice</span>
+              <select disabled={isSynthesizingVoice} aria-label="Narration voice" value={selectedVoice} onChange={(e) => setSelectedVoice(e.target.value)} className="field font-normal">
+                {["Kore", "Puck", "Charon", "Fenrir", "Zephyr"].map(voice => <option key={voice} value={voice}>{voice}</option>)}
+              </select>
+            </label>
+            <button type="button" onClick={handleSynthesizeVoice} disabled={isSynthesizingVoice || !transcription.trim() || transcription.length>1500} className="btn">{isSynthesizingVoice ? "Creating audio…" : "Create audio"}</button>
+          </div>
+          {errorBox(voiceError)}
+          {audioUrl && (
+            <div className="space-y-2">
+              <p className="font-semibold">Read by {audioVoice}</p>
+              <NarrationPlayer key={audioUrl} url={audioUrl} />
+            </div>
+          )}
+        </>}
       </div>
-
-      {/* Tab Panels */}
-      <div className="pt-2">
-        {/* TAB 1: SOCIAL CONTENT */}
-        {activeTab === "social" && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
-              <div>
-                <h4 className="text-sm font-bold text-white">Social Media Post Generator</h4>
-                <p className="text-xs text-slate-400">
-                  Instantly craft formatted Facebook/Instagram captions, X threads, LinkedIn posts, and YouTube descriptions.
-                </p>
-              </div>
-              <button
-                onClick={handleGenerateSocial}
-                disabled={isGeneratingSocial}
-                className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                {isGeneratingSocial ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Generating Posts...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-3.5 w-3.5 fill-slate-950" />
-                    <span>Generate All Posts</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {socialError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
-                {socialError}
-              </div>
-            )}
-
-            {socialContent && (
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-4 relative">
-                <ConfirmedCopy text={socialContent} scope={copyScope} task={clipboardTask} label="Copy posts" className="min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-2 rounded-lg disabled:opacity-50" />
-                <div className="prose prose-invert prose-sm text-slate-300 text-xs leading-relaxed max-h-[400px] overflow-y-auto pr-2 whitespace-pre-wrap">
-                  {socialContent}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 2: TRANSLATION */}
-        {activeTab === "translate" && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
-              <div className="flex-1 space-y-1">
-                <h4 className="text-sm font-bold text-white">Multilingual AI Translator</h4>
-                <p className="text-xs text-slate-400">
-                  Translate the transcript into over 15+ world languages while maintaining audio nuance.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <select
-                    value={targetLang}
-                    onChange={(e) => setTargetLang(e.target.value)}
-                    className="bg-slate-900 border border-slate-700 text-white text-xs font-bold rounded-xl px-3 py-2.5 pr-8 focus:outline-none focus:border-amber-500 appearance-none cursor-pointer"
-                  >
-                    {languagesList.map((lang) => (
-                      <option key={lang} value={lang}>
-                        {lang}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="h-3.5 w-3.5 text-slate-400 absolute right-2.5 top-3 pointer-events-none" />
-                </div>
-                <button
-                  onClick={handleTranslate}
-                  disabled={isTranslating}
-                  className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                  {isTranslating ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Translating...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Languages className="h-3.5 w-3.5" />
-                      <span>Translate</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {translateError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
-                {translateError}
-              </div>
-            )}
-
-            {translatedText && (
-              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-3 relative">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-                    {targetLang} Translation
-                  </span>
-                  <ConfirmedCopy text={translatedText} scope={copyScope} task={clipboardTask} label="Copy translation" className="min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-2 rounded-lg disabled:opacity-50" />
-                </div>
-                <p className="text-slate-200 text-xs leading-relaxed whitespace-pre-wrap max-h-[350px] overflow-y-auto pr-2">
-                  {translatedText}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: CHAT WITH TRANSCRIPT */}
-        {activeTab === "chat" && (
-          <div className="space-y-4">
-            <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-800 space-y-3">
-              <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                <Bot className="h-4 w-4 text-amber-400" />
-                Ask Anything About This Video
-              </h4>
-              <p className="text-xs text-slate-400">
-                Ask specific questions, request targeted quotes, or verify facts directly from the transcript.
-              </p>
-
-              {/* Sample Prompts */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="text-[10px] font-bold text-slate-500 uppercase">Suggested:</span>
-                <button
-                  onClick={() => handleSendChat("What is the main point of this video?")}
-                  className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] px-2.5 py-1 rounded-lg transition"
-                >
-                  Main Point?
-                </button>
-                <button
-                  onClick={() => handleSendChat("Summarize the key quote from the speaker.")}
-                  className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] px-2.5 py-1 rounded-lg transition"
-                >
-                  Key Quote?
-                </button>
-                <button
-                  onClick={() => handleSendChat("List all actionable steps mentioned.")}
-                  className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] px-2.5 py-1 rounded-lg transition"
-                >
-                  Action Steps?
-                </button>
-              </div>
-            </div>
-
-            {/* Chat History Box */}
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 min-h-[220px] max-h-[350px] overflow-y-auto space-y-3">
-              {chatMessages.length === 0 ? (
-                <div className="text-center py-10 space-y-2 text-slate-500">
-                  <MessageSquare className="h-8 w-8 mx-auto text-slate-600" />
-                  <p className="text-xs">No questions asked yet. Type a question below!</p>
-                </div>
-              ) : (
-                chatMessages.map((msg, idx) => (
-                  <div
-                    key={idx}
-                    className={`flex items-start gap-2.5 ${
-                      msg.role === "user" ? "justify-end" : "justify-start"
-                    }`}
-                  >
-                    {msg.role === "assistant" && (
-                      <div className="bg-amber-500/20 text-amber-400 p-1.5 rounded-lg border border-amber-500/30 shrink-0 mt-0.5">
-                        <Bot className="h-3.5 w-3.5" />
-                      </div>
-                    )}
-                    <div
-                      className={`p-3 rounded-xl text-xs max-w-[85%] leading-relaxed ${
-                        msg.role === "user"
-                          ? "bg-amber-500 text-slate-950 font-medium"
-                          : "bg-slate-900 text-slate-200 border border-slate-800"
-                      }`}
-                    >
-                      {msg.content}
-                    </div>
-                    {msg.role === "user" && (
-                      <div className="bg-slate-800 text-slate-300 p-1.5 rounded-lg shrink-0 mt-0.5">
-                        <User className="h-3.5 w-3.5" />
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-              {isSendingChat && (
-                <div className="flex items-center gap-2 text-xs text-amber-400 animate-pulse py-1">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Gemini is thinking...</span>
-                </div>
-              )}
-            </div>
-
-            {/* Input form */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSendChat();
-              }}
-              className="flex items-center gap-2"
-            >
-              <input
-                type="text"
-                disabled={isSendingChat}
-                maxLength={2000}
-                aria-label="Question about transcript"
-                value={chatQuestion}
-                onChange={(e) => setChatQuestion(e.target.value)}
-                placeholder="Ask any question about the video transcript..."
-                className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
-              />
-              <button
-                type="submit"
-                disabled={isSendingChat || !chatQuestion.trim()}
-                className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-3 rounded-xl text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>Ask</span>
-              </button>
-            </form>
-          </div>
-        )}
-
-        {/* TAB 4: DEEP INSIGHTS */}
-        {activeTab === "insights" && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
-              <div>
-                <h4 className="text-sm font-bold text-white">Transcript Sentiment & Insights Engine</h4>
-                <p className="text-xs text-slate-400">
-                  Analyze tone, target audience, core topics, top quotes, and actionable takeaways.
-                </p>
-              </div>
-              <button
-                onClick={handleAnalyzeInsights}
-                disabled={isAnalyzingInsights}
-                className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                {isAnalyzingInsights ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Analyzing Insights...</span>
-                  </>
-                ) : (
-                  <>
-                    <BarChart2 className="h-3.5 w-3.5" />
-                    <span>Run Deep Analytics</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {insightsError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
-                {insightsError}
-              </div>
-            )}
-
-            {insightsData && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Tone & Target */}
-                <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-3">
-                  <div className="flex items-center gap-2">
-                    <Smile className="h-4 w-4 text-amber-400" />
-                    <h5 className="text-xs font-bold uppercase text-slate-400">Tone & Sentiment</h5>
-                  </div>
-                  <div className="inline-block bg-amber-500/20 text-amber-300 font-bold text-xs px-3 py-1 rounded-full border border-amber-500/30">
-                    {insightsData.sentiment || "Neutral"}
-                  </div>
-
-                  <div className="pt-2 border-t border-slate-800 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Target className="h-4 w-4 text-indigo-400" />
-                      <h5 className="text-xs font-bold uppercase text-slate-400">Target Audience</h5>
-                    </div>
-                    <p className="text-xs text-slate-300 leading-relaxed">
-                      {insightsData.targetAudience || "General audience"}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Key Topics */}
-                <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-3">
-                  <h5 className="text-xs font-bold uppercase text-slate-400">Key Topics & Themes</h5>
-                  <div className="flex flex-wrap gap-1.5">
-                    {insightsData.keyTopics?.map((topic, i) => (
-                      <span
-                        key={i}
-                        className="bg-slate-800 text-slate-200 border border-slate-700 text-xs px-2.5 py-1 rounded-lg"
-                      >
-                        #{topic}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Quotes */}
-                <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-3 md:col-span-2">
-                  <div className="flex items-center gap-2">
-                    <Quote className="h-4 w-4 text-emerald-400" />
-                    <h5 className="text-xs font-bold uppercase text-slate-400">Standout Quotes</h5>
-                  </div>
-                  <ul className="space-y-2 text-xs text-slate-300 italic">
-                    {insightsData.keyQuotes?.map((quote, i) => (
-                      <li key={i} className="bg-slate-950 p-2.5 rounded-lg border border-slate-800">
-                        "{quote}"
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* Takeaways */}
-                <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-3 md:col-span-2">
-                  <h5 className="text-xs font-bold uppercase text-slate-400">Actionable Takeaways</h5>
-                  <ul className="space-y-2 text-xs text-slate-300">
-                    {insightsData.actionableTakeaways?.map((item, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="text-amber-400 font-bold">•</span>
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 5: SMART CHAPTERS */}
-        {activeTab === "chapters" && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
-              <div>
-                <h4 className="text-sm font-bold text-white">Smart Chapter Breakdown</h4>
-                <p className="text-xs text-slate-400">
-                  Generate structured timeline chapters with timestamps and descriptions for YouTube & Reels.
-                </p>
-              </div>
-              <button
-                onClick={handleExtractChapters}
-                disabled={isExtractingChapters}
-                className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                {isExtractingChapters ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Structuring Chapters...</span>
-                  </>
-                ) : (
-                  <>
-                    <ListOrdered className="h-3.5 w-3.5" />
-                    <span>Extract Chapters</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {chaptersError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
-                {chaptersError}
-              </div>
-            )}
-
-            {chaptersText && (
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3 relative">
-                <ConfirmedCopy text={chaptersText} scope={copyScope} task={clipboardTask} label="Copy chapters" className="min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-2 rounded-lg disabled:opacity-50" />
-                <div className="font-mono text-xs text-amber-300 leading-relaxed whitespace-pre-wrap max-h-[350px] overflow-y-auto pr-2 pt-2">
-                  {chaptersText}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 6: VOICE TTS STUDIO */}
-        {activeTab === "voice" && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
-              <div className="flex-1 space-y-1">
-                <h4 className="text-sm font-bold text-white">Gemini AI Text-to-Speech Voice Studio</h4>
-                <p className="text-xs text-slate-400">
-                  Generate narration for 1–1,500 characters. For longer transcripts, first save a shorter excerpt. Press Play to listen; audio is not saved in history.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  disabled={isSynthesizingVoice}
-                  aria-label="Narration voice"
-                  value={selectedVoice}
-                  onChange={(e) => setSelectedVoice(e.target.value)}
-                  className="bg-slate-900 border border-slate-700 text-white text-xs font-bold rounded-xl px-3 py-2.5 focus:outline-none focus:border-amber-500 cursor-pointer"
-                >
-                  <option value="Kore">Voice: Kore (Natural Warm)</option>
-                  <option value="Puck">Voice: Puck (Friendly Male)</option>
-                  <option value="Charon">Voice: Charon (Authoritative)</option>
-                  <option value="Fenrir">Voice: Fenrir (Deep Resonance)</option>
-                  <option value="Zephyr">Voice: Zephyr (Energetic)</option>
-                </select>
-                <button
-                  onClick={handleSynthesizeVoice}
-                  disabled={isSynthesizingVoice || !transcription.trim() || transcription.length>1500}
-                  className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                  {isSynthesizingVoice ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Synthesizing...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="h-3.5 w-3.5" />
-                      <span>Synthesize Voice</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {voiceError && (
-              <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
-                {voiceError}
-              </div>
-            )}
-
-            {audioUrl && (
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3 text-center">
-                <span className="text-xs font-bold text-amber-400 uppercase tracking-wider block">
-                  Generated audio ({audioVoice}) · press Play
-                </span>
-                <NarrationPlayer key={audioUrl} url={audioUrl} />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+    </section>
   );
 }
