@@ -31,6 +31,9 @@ gcloud run deploy transcriber --source . --region europe-west1 \
   --set-secrets GEMINI_API_KEY=gemini-api-key:latest
 ```
 
+Each server accepts about 150 MB of simultaneous uploads and answers "busy" above that. This is sized for
+`--memory 1Gi`; change `UPLOAD_MEMORY_BUDGET_MB` in proportion if you change the memory.
+
 Set a budget alert in Google Cloud Billing.
 
 ## Before going live

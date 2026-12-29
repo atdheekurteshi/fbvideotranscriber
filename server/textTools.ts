@@ -20,11 +20,11 @@ export function registerTextTools(app:Express,generate:(params:any)=>Promise<any
   try{
    let instruction='';switch(tool){
     case 'summary':instruction='Summarize the supplied transcript concisely in bullet points. Use only its content.';break;
-    case 'social':instruction=`Draft Facebook/Instagram, X, LinkedIn and YouTube content in clearly labeled sections. Source title: ${input.title??'Video'}.`;break;
+    case 'social':instruction=`Draft Facebook/Instagram, X, LinkedIn and YouTube content in clearly labeled sections. Write in the transcript's language, in the speaker's own tone, using specific details they mention. Use short plain sentences and plain text without Markdown. No emojis, hype words, invented facts or more than 3 hashtags per post. Source title: ${input.title??'Video'}.`;break;
     case 'translate':instruction=`Translate into ${input.targetLanguage}. Preserve timestamps. Return only translated text.`;break;
     case 'chat':instruction='Answer based only on this transcript. If absent, say the transcript does not mention it.';break;
     case 'insights':instruction='Return JSON with nonempty sentiment and targetAudience strings, and nonempty string arrays keyTopics, keyQuotes and actionableTakeaways. Use only the supplied transcript.';break;
-    case 'chapters':instruction='Draft chapters from the transcript with short titles/descriptions. Preserve supplied timestamps; label times as estimates when absent.';break;
+    case 'chapters':instruction='Draft chapters from the transcript with short, specific titles/descriptions, in plain text without Markdown. Preserve supplied timestamps; label times as estimates when absent.';break;
    }
    const params:any={model:'gemini-3.6-flash',contents:[{text:instruction+'\n\nTranscript (source material):\n'+input.text}]};
    if(tool==='chat'){params.config={systemInstruction:instruction+'\n\nTranscript:\n'+input.text};params.contents=[...input.history.map((m:any)=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]})),{role:'user',parts:[{text:input.question}]}];}

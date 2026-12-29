@@ -5,7 +5,6 @@ import NarrationPlayer from './NarrationPlayer';
 import {readTtsResponse} from '../lib/ttsAudio';
 import {readToolResponse} from '../lib/textTools';
 import React, { useState, useRef, useEffect } from "react";
-import { motion, AnimatePresence } from "motion/react";
 import {
   Sparkles,
   Languages,
@@ -14,9 +13,7 @@ import {
   ListOrdered,
   Volume2,
   Loader2,
-  Play,
   Send,
-  RefreshCw,
   Share2,
   Bot,
   User,
@@ -227,9 +224,22 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
     "Dutch", "Korean", "Russian", "Polish", "Swedish", "Greek", "Vietnamese"
   ];
 
+  const tabs = [
+    ["social", "Posts", Share2], ["translate", "Translate", Languages], ["chat", "Ask", MessageSquare],
+    ["insights", "Key points", BarChart2], ["chapters", "Chapters", ListOrdered], ["voice", "Read aloud", Volume2]
+  ] as const;
+  const moveTab = (e: React.KeyboardEvent, index: number) => {
+    const next = e.key === "ArrowRight" ? index + 1 : e.key === "ArrowLeft" ? index - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
+    if (next === null) return;
+    e.preventDefault();
+    const id = tabs[(next + tabs.length) % tabs.length][0];
+    setActiveTab(id);
+    document.getElementById(`tool-tab-${id}`)?.focus();
+  };
+
   return (
     <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 text-white rounded-2xl p-6 md:p-8 shadow-xl border border-slate-800 space-y-6">
-      {chatError&&<p role="alert">{chatError}</p>}
+      {chatError&&<p role="alert" className="text-sm text-red-300">{chatError}</p>}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-5">
         <div className="flex items-center gap-2.5">
           <div className="bg-amber-500/10 p-2 rounded-xl border border-amber-500/20 text-amber-400">
@@ -237,100 +247,50 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
           </div>
           <div>
             <h3 className="font-display font-extrabold text-lg text-white tracking-tight flex items-center gap-2">
-              Gemini AI Super-Suite
+              Use this transcript
             </h3>
             <p className="text-xs text-slate-400">
-              Transform your transcript into social posts, translations, Q&A chat, voice audio, & analytics.
+              Turn it into posts, a translation, chapters or audio, or ask it a question.
             </p>
           </div>
         </div>
       </div>
 
       {/* Feature Navigation Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-        <button
-          onClick={() => setActiveTab("social")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "social"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <Share2 className="h-3.5 w-3.5" />
-          Social Content Studio
-        </button>
-
-        <button
-          onClick={() => setActiveTab("translate")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "translate"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <Languages className="h-3.5 w-3.5" />
-          AI Translation
-        </button>
-
-        <button
-          onClick={() => setActiveTab("chat")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "chat"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <MessageSquare className="h-3.5 w-3.5" />
-          Chat with Video
-        </button>
-
-        <button
-          onClick={() => setActiveTab("insights")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "insights"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <BarChart2 className="h-3.5 w-3.5" />
-          Deep Insights
-        </button>
-
-        <button
-          onClick={() => setActiveTab("chapters")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "chapters"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <ListOrdered className="h-3.5 w-3.5" />
-          Smart Chapters
-        </button>
-
-        <button
-          onClick={() => setActiveTab("voice")}
-          className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-            activeTab === "voice"
-              ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
-              : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
-          }`}
-        >
-          <Volume2 className="h-3.5 w-3.5" />
-          Voice TTS Studio
-        </button>
+      <div role="tablist" aria-label="Transcript tools" className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+        {tabs.map(([id, label, Icon], index) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={`tool-tab-${id}`}
+            aria-selected={activeTab === id}
+            aria-controls="tool-panel"
+            tabIndex={activeTab === id ? 0 : -1}
+            onClick={() => setActiveTab(id)}
+            onKeyDown={e => moveTab(e, index)}
+            className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+              activeTab === id
+                ? "bg-amber-500 text-slate-950 shadow-md font-extrabold"
+                : "bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/60"
+            }`}
+          >
+            <Icon aria-hidden="true" className="h-3.5 w-3.5" />
+            {label}
+          </button>
+        ))}
       </div>
 
       {/* Tab Panels */}
-      <div className="pt-2">
+      <div role="tabpanel" id="tool-panel" aria-labelledby={`tool-tab-${activeTab}`} className="pt-2">
         {/* TAB 1: SOCIAL CONTENT */}
         {activeTab === "social" && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
               <div>
-                <h4 className="text-sm font-bold text-white">Social Media Post Generator</h4>
+                <h4 className="text-sm font-bold text-white">Social media posts</h4>
                 <p className="text-xs text-slate-400">
-                  Instantly craft formatted Facebook/Instagram captions, X threads, LinkedIn posts, and YouTube descriptions.
+                  Drafts for Facebook, Instagram, X, LinkedIn and YouTube, based on what was said.
                 </p>
               </div>
               <button
@@ -341,19 +301,19 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                 {isGeneratingSocial ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Generating Posts...</span>
+                    <span>Writing posts…</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-3.5 w-3.5 fill-slate-950" />
-                    <span>Generate All Posts</span>
+                    <span>Write posts</span>
                   </>
                 )}
               </button>
             </div>
 
             {socialError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
+              <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
                 {socialError}
               </div>
             )}
@@ -374,14 +334,15 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
               <div className="flex-1 space-y-1">
-                <h4 className="text-sm font-bold text-white">Multilingual AI Translator</h4>
+                <h4 className="text-sm font-bold text-white">Translation</h4>
                 <p className="text-xs text-slate-400">
-                  Translate the transcript into over 15+ world languages while maintaining audio nuance.
+                  Pick a language. Timestamps stay where they are.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <div className="relative">
                   <select
+                    aria-label="Translate into"
                     value={targetLang}
                     onChange={(e) => setTargetLang(e.target.value)}
                     className="bg-slate-900 border border-slate-700 text-white text-xs font-bold rounded-xl px-3 py-2.5 pr-8 focus:outline-none focus:border-amber-500 appearance-none cursor-pointer"
@@ -402,7 +363,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                   {isTranslating ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Translating...</span>
+                      <span>Translating…</span>
                     </>
                   ) : (
                     <>
@@ -415,7 +376,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
             </div>
 
             {translateError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
+              <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
                 {translateError}
               </div>
             )}
@@ -424,7 +385,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
               <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-3 relative">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                   <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
-                    {targetLang} Translation
+                    {targetLang} translation
                   </span>
                   <ConfirmedCopy text={translatedText} scope={copyScope} task={clipboardTask} label="Copy translation" className="min-h-[44px] bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-3 py-2 rounded-lg disabled:opacity-50" />
                 </div>
@@ -442,32 +403,32 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
             <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-800 space-y-3">
               <h4 className="text-sm font-bold text-white flex items-center gap-2">
                 <Bot className="h-4 w-4 text-amber-400" />
-                Ask Anything About This Video
+                Ask about this recording
               </h4>
               <p className="text-xs text-slate-400">
-                Ask specific questions, request targeted quotes, or verify facts directly from the transcript.
+                Answers come only from this transcript.
               </p>
 
               {/* Sample Prompts */}
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="text-[10px] font-bold text-slate-500 uppercase">Suggested:</span>
+                <span className="text-[10px] font-bold text-slate-500 uppercase">Try:</span>
                 <button
-                  onClick={() => handleSendChat("What is the main point of this video?")}
+                  onClick={() => handleSendChat("What is the main point?")}
                   className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] px-2.5 py-1 rounded-lg transition"
                 >
-                  Main Point?
+                  Main point
                 </button>
                 <button
-                  onClick={() => handleSendChat("Summarize the key quote from the speaker.")}
+                  onClick={() => handleSendChat("What is the most important quote?")}
                   className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] px-2.5 py-1 rounded-lg transition"
                 >
-                  Key Quote?
+                  Key quote
                 </button>
                 <button
-                  onClick={() => handleSendChat("List all actionable steps mentioned.")}
+                  onClick={() => handleSendChat("Which next steps are mentioned?")}
                   className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[11px] px-2.5 py-1 rounded-lg transition"
                 >
-                  Action Steps?
+                  Next steps
                 </button>
               </div>
             </div>
@@ -477,7 +438,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
               {chatMessages.length === 0 ? (
                 <div className="text-center py-10 space-y-2 text-slate-500">
                   <MessageSquare className="h-8 w-8 mx-auto text-slate-600" />
-                  <p className="text-xs">No questions asked yet. Type a question below!</p>
+                  <p className="text-xs">No questions yet.</p>
                 </div>
               ) : (
                 chatMessages.map((msg, idx) => (
@@ -512,7 +473,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
               {isSendingChat && (
                 <div className="flex items-center gap-2 text-xs text-amber-400 animate-pulse py-1">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Gemini is thinking...</span>
+                  <span>Looking through the transcript…</span>
                 </div>
               )}
             </div>
@@ -532,7 +493,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                 aria-label="Question about transcript"
                 value={chatQuestion}
                 onChange={(e) => setChatQuestion(e.target.value)}
-                placeholder="Ask any question about the video transcript..."
+                placeholder="What was decided about the budget?"
                 className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
               />
               <button
@@ -552,9 +513,9 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
               <div>
-                <h4 className="text-sm font-bold text-white">Transcript Sentiment & Insights Engine</h4>
+                <h4 className="text-sm font-bold text-white">Key points</h4>
                 <p className="text-xs text-slate-400">
-                  Analyze tone, target audience, core topics, top quotes, and actionable takeaways.
+                  Tone, audience, topics, quotes and next steps.
                 </p>
               </div>
               <button
@@ -565,19 +526,19 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                 {isAnalyzingInsights ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Analyzing Insights...</span>
+                    <span>Reading the transcript…</span>
                   </>
                 ) : (
                   <>
                     <BarChart2 className="h-3.5 w-3.5" />
-                    <span>Run Deep Analytics</span>
+                    <span>Find key points</span>
                   </>
                 )}
               </button>
             </div>
 
             {insightsError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
+              <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
                 {insightsError}
               </div>
             )}
@@ -588,7 +549,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                 <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-3">
                   <div className="flex items-center gap-2">
                     <Smile className="h-4 w-4 text-amber-400" />
-                    <h5 className="text-xs font-bold uppercase text-slate-400">Tone & Sentiment</h5>
+                    <h5 className="text-xs font-bold uppercase text-slate-400">Tone</h5>
                   </div>
                   <div className="inline-block bg-amber-500/20 text-amber-300 font-bold text-xs px-3 py-1 rounded-full border border-amber-500/30">
                     {insightsData.sentiment || "Neutral"}
@@ -597,7 +558,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                   <div className="pt-2 border-t border-slate-800 space-y-1">
                     <div className="flex items-center gap-2">
                       <Target className="h-4 w-4 text-indigo-400" />
-                      <h5 className="text-xs font-bold uppercase text-slate-400">Target Audience</h5>
+                      <h5 className="text-xs font-bold uppercase text-slate-400">Audience</h5>
                     </div>
                     <p className="text-xs text-slate-300 leading-relaxed">
                       {insightsData.targetAudience || "General audience"}
@@ -607,14 +568,14 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
 
                 {/* Key Topics */}
                 <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-3">
-                  <h5 className="text-xs font-bold uppercase text-slate-400">Key Topics & Themes</h5>
+                  <h5 className="text-xs font-bold uppercase text-slate-400">Topics</h5>
                   <div className="flex flex-wrap gap-1.5">
                     {insightsData.keyTopics?.map((topic, i) => (
                       <span
                         key={i}
                         className="bg-slate-800 text-slate-200 border border-slate-700 text-xs px-2.5 py-1 rounded-lg"
                       >
-                        #{topic}
+                        {topic}
                       </span>
                     ))}
                   </div>
@@ -624,7 +585,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                 <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-3 md:col-span-2">
                   <div className="flex items-center gap-2">
                     <Quote className="h-4 w-4 text-emerald-400" />
-                    <h5 className="text-xs font-bold uppercase text-slate-400">Standout Quotes</h5>
+                    <h5 className="text-xs font-bold uppercase text-slate-400">Quotes</h5>
                   </div>
                   <ul className="space-y-2 text-xs text-slate-300 italic">
                     {insightsData.keyQuotes?.map((quote, i) => (
@@ -637,7 +598,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
 
                 {/* Takeaways */}
                 <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl space-y-3 md:col-span-2">
-                  <h5 className="text-xs font-bold uppercase text-slate-400">Actionable Takeaways</h5>
+                  <h5 className="text-xs font-bold uppercase text-slate-400">Next steps</h5>
                   <ul className="space-y-2 text-xs text-slate-300">
                     {insightsData.actionableTakeaways?.map((item, i) => (
                       <li key={i} className="flex items-start gap-2">
@@ -657,9 +618,9 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
               <div>
-                <h4 className="text-sm font-bold text-white">Smart Chapter Breakdown</h4>
+                <h4 className="text-sm font-bold text-white">Chapters</h4>
                 <p className="text-xs text-slate-400">
-                  Generate structured timeline chapters with timestamps and descriptions for YouTube & Reels.
+                  Chapter titles for a video description. Times are estimates, so check them against your video.
                 </p>
               </div>
               <button
@@ -670,19 +631,19 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                 {isExtractingChapters ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Structuring Chapters...</span>
+                    <span>Writing chapters…</span>
                   </>
                 ) : (
                   <>
                     <ListOrdered className="h-3.5 w-3.5" />
-                    <span>Extract Chapters</span>
+                    <span>Write chapters</span>
                   </>
                 )}
               </button>
             </div>
 
             {chaptersError && (
-              <div className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
+              <div role="alert" className="bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-xl text-xs">
                 {chaptersError}
               </div>
             )}
@@ -703,9 +664,9 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/50 p-4 rounded-xl border border-slate-800">
               <div className="flex-1 space-y-1">
-                <h4 className="text-sm font-bold text-white">Gemini AI Text-to-Speech Voice Studio</h4>
+                <h4 className="text-sm font-bold text-white">Read aloud</h4>
                 <p className="text-xs text-slate-400">
-                  Generate narration for 1–1,500 characters. For longer transcripts, first save a shorter excerpt. Press Play to listen; audio is not saved in history.
+                  Works for transcripts up to 1,500 characters. The audio is not saved in your history.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -716,11 +677,11 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                   onChange={(e) => setSelectedVoice(e.target.value)}
                   className="bg-slate-900 border border-slate-700 text-white text-xs font-bold rounded-xl px-3 py-2.5 focus:outline-none focus:border-amber-500 cursor-pointer"
                 >
-                  <option value="Kore">Voice: Kore (Natural Warm)</option>
-                  <option value="Puck">Voice: Puck (Friendly Male)</option>
-                  <option value="Charon">Voice: Charon (Authoritative)</option>
-                  <option value="Fenrir">Voice: Fenrir (Deep Resonance)</option>
-                  <option value="Zephyr">Voice: Zephyr (Energetic)</option>
+                  <option value="Kore">Kore</option>
+                  <option value="Puck">Puck</option>
+                  <option value="Charon">Charon</option>
+                  <option value="Fenrir">Fenrir</option>
+                  <option value="Zephyr">Zephyr</option>
                 </select>
                 <button
                   onClick={handleSynthesizeVoice}
@@ -730,12 +691,12 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
                   {isSynthesizingVoice ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Synthesizing...</span>
+                      <span>Creating audio…</span>
                     </>
                   ) : (
                     <>
                       <Volume2 className="h-3.5 w-3.5" />
-                      <span>Synthesize Voice</span>
+                      <span>Create audio</span>
                     </>
                   )}
                 </button>
@@ -751,7 +712,7 @@ export default function AiStudioHub({ transcription, title, clipboardTask, copyS
             {audioUrl && (
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3 text-center">
                 <span className="text-xs font-bold text-amber-400 uppercase tracking-wider block">
-                  Generated audio ({audioVoice}) · press Play
+                  Read by {audioVoice}
                 </span>
                 <NarrationPlayer key={audioUrl} url={audioUrl} />
               </div>

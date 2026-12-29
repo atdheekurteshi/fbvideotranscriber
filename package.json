@@ -15,6 +15,7 @@
     "test:history": "esbuild src/lib/transcriptHistory.ts --bundle --platform=node --format=esm --outfile=.test-build/transcriptHistory.mjs && node --test tests/transcript-history.test.mjs",
     "test:provider-access": "esbuild server/providerAccess.ts src/lib/transcriptionResponse.ts --bundle --platform=node --format=esm --packages=external --outdir=.test-build --out-extension:.js=.mjs && node --test tests/provider-access.test.mjs",
     "test:media-intake": "esbuild server/mediaUpload.ts src/lib/mediaIntake.ts --bundle --platform=node --format=esm --packages=external --outdir=.test-build --out-extension:.js=.mjs && node --test tests/media-intake.test.mjs",
+    "test:capacity": "esbuild server/uploadCapacity.ts server/staticSite.ts src/lib/transcriptionResponse.ts src/lib/mediaIntake.ts --bundle --platform=node --format=esm --packages=external --outdir=.test-build/capacity --out-extension:.js=.mjs && node --test tests/capacity.test.mjs",
     "test:text-tools": "esbuild server/textTools.ts src/lib/textTools.ts --bundle --platform=node --format=esm --packages=external --outdir=.test-build --out-extension:.js=.mjs && node --test tests/text-tools.test.mjs",
     "test:tts": "esbuild server/tts.ts src/lib/ttsAudio.ts --bundle --platform=node --format=esm --packages=external --outdir=.test-build --out-extension:.js=.mjs && node --test tests/tts.test.mjs",
     "test:transcription-cancel": "esbuild src/lib/transcriptionAttempt.ts src/lib/transcriptHistory.ts --bundle --platform=node --format=esm --outdir=.test-build --out-extension:.js=.mjs && esbuild src/lib/transcriptionResponse.ts --bundle --platform=node --format=esm --outfile=.test-build/src/lib/transcriptionResponse.mjs && esbuild server/providerAccess.ts --bundle --platform=node --format=esm --packages=external --outfile=.test-build/server/providerAccess.mjs && node --test tests/transcription-cancel.test.mjs tests/transcript-history.test.mjs tests/history-lifecycle.test.mjs tests/provider-access.test.mjs",
@@ -30,6 +31,9 @@
     "test:edit-recovery": "esbuild src/lib/transcriptHistory.ts --bundle --platform=node --format=esm --outfile=.test-build/transcriptHistory.mjs && node --test tests/edit-recovery.test.mjs tests/history-recovery.test.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
@@ -37,7 +41,7 @@
     "express": "^4.21.2",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
-    "motion": "^12.23.24",
+    "motion": "^12.43.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "stripe": "^22.2.3",
