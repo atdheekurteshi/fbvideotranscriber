@@ -243,7 +243,7 @@ test('file intake reset clears the invalid replacement message and blocks a queu
  const queuedSubmit=h.find(n=>n.type==='form').props.onSubmit;
  h.button('Remove file').onClick();await queuedSubmit({preventDefault(){}});h.render();
  assert.doesNotMatch(h.text(),/previously selected file is still selected|retry\.wav/);
- assert.equal(h.find(n=>n.type==='button'&&n.props.type==='submit'),undefined);
+ assert.equal(h.button('Transcribe').disabled,true);
  assert.equal(h.host.calls.length,0);assert.equal(reads,0);assert.equal(h.host.writes,0);
  media(h,file);await h.find(n=>n.type==='form').props.onSubmit({preventDefault(){}});h.render();
  assert.equal(reads,1);assert.equal(h.host.calls.length,1);assert.equal(createHistoryStore(h.storage).load().length,2);h.unmount();

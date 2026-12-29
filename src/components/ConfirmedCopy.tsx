@@ -9,6 +9,6 @@ export function ConfirmedCopy({text,scope,label,task,className}:{text:string;sco
  const copy=()=>{const mine={text,scope};void task.copy(text,typeof navigator!=='undefined'&&navigator.clipboard?.writeText?value=>navigator.clipboard.writeText(value):undefined,
   ()=>alive.current&&source.current.text===mine.text&&source.current.scope===mine.scope,
   value=>setOutcome({...mine,state:value}));};
- return <div className="flex flex-col gap-1"><button type="button" aria-label={label} disabled={state.kind==='pending'} onClick={copy} className={className??'btn'}>{state.kind==='pending'?'Copying…':state.kind==='success'?'Copied':label}</button>
- {state.message&&<span className={`max-w-xs text-sm ${state.kind==='error'?'':'sr-only'}`} role={state.kind==='error'?'alert':'status'}>{state.message}</span>}</div>;
+ return <div className="flex flex-col gap-1"><button type="button" aria-label={label} disabled={state.kind==='pending'} onClick={copy} className={className??'px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold'}>{state.kind==='pending'?'Copying…':state.kind==='success'?'Copied':label}</button>
+ {state.message&&<span className="text-xs" role={state.kind==='error'?'alert':'status'}>{state.message}</span>}</div>;
 }

@@ -1,101 +1,42 @@
 /* Fonts are bundled, not loaded from Google, so visitors' IP addresses stay with this site. */
-@import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/inter/wght-italic.css";
+@import "@fontsource-variable/space-grotesk/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
-
-  --color-ink: #14171a;
-  --color-muted: #545b63;
-  --color-line: #d5d9dd;
-  --color-wash: #f3f5f6;
-  /* Highlighter yellow marks what is selected or active. Nothing else uses it. */
-  --color-mark: #ffe04a;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
 }
 
-@layer base {
-  body {
-    font-family: var(--font-sans);
-    font-size: 1rem;
-    line-height: 1.5;
-    color: var(--color-ink);
-    background: #fff;
-  }
-
-  ::selection {
-    background: var(--color-mark);
-    color: var(--color-ink);
-  }
-
-  :focus-visible {
-    outline: 3px solid var(--color-ink);
-    outline-offset: 2px;
-  }
-
-  button:not(:disabled),
-  [role="button"]:not([aria-disabled="true"]) {
-    cursor: pointer;
-  }
+body {
+  font-family: var(--font-sans);
 }
 
-@layer components {
-  .btn {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-ink bg-white px-4 py-2 font-semibold text-ink;
-  }
-  .btn:hover:not(:disabled) {
-    background: var(--color-wash);
-  }
-  .btn-primary {
-    @apply bg-ink text-white;
-  }
-  .btn-primary:hover:not(:disabled) {
-    background: #353b41;
-  }
-  .btn:disabled {
-    @apply cursor-not-allowed border-line bg-wash text-muted;
-  }
-  .link {
-    @apply min-h-11 font-semibold underline decoration-1 underline-offset-4;
-  }
-  .link:hover:not(:disabled) {
-    text-decoration-thickness: 2px;
-  }
-  .link:disabled {
-    @apply cursor-not-allowed text-muted no-underline;
-  }
-  .field {
-    @apply min-h-11 rounded-md border border-muted bg-white px-3 py-2 text-ink placeholder:text-muted;
-  }
-  .tab {
-    @apply min-h-11 shrink-0 border-b-4 border-transparent px-1 font-semibold text-muted;
-  }
-  .tab:hover {
-    color: var(--color-ink);
-  }
-  .tab-active {
-    @apply border-mark text-ink;
-  }
-  .notice {
-    @apply rounded-md border border-line bg-wash p-4;
-  }
-  .notice-error {
-    @apply rounded-md border border-red-800 bg-red-50 p-4 text-red-950;
-  }
+/* Custom smooth scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }
 
-@keyframes working {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(300%); }
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
 }
 
-.working-bar {
-  width: 33%;
-  animation: working 1.6s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .working-bar {
-    width: 100%;
-    animation: none;
-  }
+.animate-shake {
+  animation: shake 0.4s ease-in-out;
 }

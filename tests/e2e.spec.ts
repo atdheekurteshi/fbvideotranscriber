@@ -17,7 +17,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       await expect(submit).toBeEnabled();
 
       await page.getByRole('button', { name: 'Upload a file', exact: true }).click();
-      await expect(submit).toHaveCount(0);
+      await expect(submit).toBeDisabled();
       await expect(page.getByRole('button', { name: 'Choose a file', exact: true })).toBeVisible();
       await expect(page.getByText('MP3, MP4, M4A, WAV or WebM, up to 23 MB')).toBeVisible();
     });

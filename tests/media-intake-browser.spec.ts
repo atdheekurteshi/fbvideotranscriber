@@ -36,7 +36,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}])test.desc
   await page.getByRole('button',{name:'Remove file',exact:true}).press('Enter');
   await expect(page.getByRole('alert').filter({hasText:'The previously selected file is still selected.'})).toHaveCount(0);
   await expect(page.getByRole('status').filter({hasText:'Selected file: keyboard.wav'})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Transcribe',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Transcribe',exact:true})).toBeDisabled();
   expect(calls).toBe(0);
   const retry=page.waitForEvent('filechooser');
   await choose.press('Enter');

@@ -31,13 +31,17 @@
     "test:edit-recovery": "esbuild src/lib/transcriptHistory.ts --bundle --platform=node --format=esm --outfile=.test-build/transcriptHistory.mjs && node --test tests/edit-recovery.test.mjs tests/history-recovery.test.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "jspdf": "^4.2.1",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.43.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "stripe": "^22.2.3",
